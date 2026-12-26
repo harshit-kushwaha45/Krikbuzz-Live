@@ -1,0 +1,154 @@
+import type { Ball, Delivery, MatchState } from "../engine/scoring.js";
+import { applyDelivery, createMatch } from "../engine/scoring.js";
+import { pool } from "../db.js";
+
+export interface MatchRow {
+  id: string;
+  title: string;
+  teamA: string;
+  teamB: string;
+  overs: number;
+  status: "scheduled" | "live" | "completed";
+  loops: boolean;
+  loopNo: number;
+  lastSeq: number;
+}
+
+/** One ball as clients see it, over HTTP and over the WebSocket. */
+export interface BallMessage extends Ball {
+  type: "ball";
+  matchId: string;
+  seq: number;
+  /** Goes up by one each time a looping match starts again. */
+  loop: number;
+  commentary: string | null;
+}
+
+const MATCH_COLUMNS = `id, title, team_a AS "teamA", team_b AS "teamB", overs, status, loops,
+  loop_no AS "loopNo", last_seq AS "lastSeq"`;
+
+const BALL_COLUMNS = `'ball' AS type, match_id AS "matchId", seq, loop_no AS loop, innings,
+  over_no AS over, ball_no AS ball, striker, non_striker AS "nonStriker", bowler,
+  runs_bat AS "runsBat", runs_extra AS "runsExtra", extra_type AS "extraType",
+  wicket_kind AS "wicketKind", player_out AS "playerOut",
+  score_runs AS "scoreRuns", score_wickets AS "scoreWickets", score_balls AS "scoreBalls",
+  commentary`;
+
+export async function listMatches() {
+  const { rows } = await pool.query(
+    `SELECT id, title, team_a AS "teamA", team_b AS "teamB", overs, status
+     FROM matches ORDER BY (id = 'demo') DESC, created_at DESC, id`,
+  );
+  return rows;
+}
+
+export async function findMatch(id: string): Promise<MatchRow | null> {
+  const { rows } = await pool.query<MatchRow>(
+    `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = $1`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+export async function ballsSince(matchId: string, since: number): Promise<BallMessage[]> {
+  const { rows } = await pool.query<BallMessage>(
+    `SELECT ${BALL_COLUMNS} FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq`,
+    [matchId, since],
+  );
+  return rows;
+}
+
+/** Rebuilds the current score by replaying every stored ball through the engine. */
+export async function loadState(match: MatchRow): Promise<{ state: MatchState; lastSeq: number }> {
+  const { rows } = await pool.query<Delivery & { seq: number }>(
+    `SELECT ${BALL_COLUMNS} FROM balls WHERE match_id = $1 AND loop_no = $2 ORDER BY seq`,
+    [match.id, match.loopNo],
+  );
+  const state = createMatch(match);
+  for (const row of rows) {
+    applyDelivery(state, {
+      bowler: row.bowler,
+      runsBat: row.runsBat,
+      runsExtra: row.runsExtra,
+      extraType: row.extraType,
+      wicketKind: row.wicketKind,
+      playerOut: row.playerOut,
+    });
+  }
+  return { state, lastSeq: rows.at(-1)?.seq ?? match.lastSeq };
+}
+
+/**
+ * Stores a ball and moves the match forward in one statement, so a sequence number
+ * is never skipped or used twice. Returns null if another server is bowling this
+ * match, or has already stored this sequence number.
+ */
+export async function saveBall(input: {
+  matchId: string;
+  runnerId: string;
+  leaseMs: number;
+  seq: number;
+  loop: number;
+  matchOver: boolean;
+  ball: Ball;
+}): Promise<BallMessage | null> {
+  const { ball } = input;
+  const { rows } = await pool.query<BallMessage>(
+    `WITH turn AS (
+       UPDATE matches
+       SET last_seq = $2,
+           loop_no = $3,
+           status = CASE WHEN $4 AND NOT loops THEN 'completed' ELSE 'live' END,
+           runner_id = $5,
+           runner_until = now() + $6 * interval '1 millisecond'
+       WHERE id = $1
+         AND last_seq = $2 - 1
+         AND (runner_id IS NULL OR runner_id = $5 OR runner_until < now())
+       RETURNING id
+     )
+     INSERT INTO balls (match_id, seq, loop_no, innings, over_no, ball_no, striker,
+       non_striker, bowler, runs_bat, runs_extra, extra_type, wicket_kind, player_out,
+       score_runs, score_wickets, score_balls)
+     SELECT id, $2, $3, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+     FROM turn
+     RETURNING ${BALL_COLUMNS}`,
+    [
+      input.matchId, input.seq, input.loop, input.matchOver, input.runnerId, input.leaseMs,
+      ball.innings, ball.over, ball.ball, ball.striker, ball.nonStriker, ball.bowler,
+      ball.runsBat, ball.runsExtra, ball.extraType, ball.wicketKind, ball.playerOut,
+      ball.scoreRuns, ball.scoreWickets, ball.scoreBalls,
+    ],
+  );
+  return rows[0] ?? null;
+}
+
+/** True if a different server has bowled this match recently. */
+export async function heldByAnother(matchId: string, runnerId: string): Promise<boolean> {
+  const { rows } = await pool.query<{ held: boolean }>(
+    `SELECT coalesce(runner_id <> $2 AND runner_until > now(), false) AS held
+     FROM matches WHERE id = $1`,
+    [matchId, runnerId],
+  );
+  return rows[0]?.held ?? false;
+}
+
+/** Lets another server take over at once instead of waiting for the lease to end. */
+export async function releaseMatch(matchId: string, runnerId: string): Promise<void> {
+  await pool.query(
+    "UPDATE matches SET runner_id = NULL, runner_until = NULL WHERE id = $1 AND runner_id = $2",
+    [matchId, runnerId],
+  );
+}
+
+export async function markLive(matchId: string): Promise<void> {
+  await pool.query("UPDATE matches SET status = 'live' WHERE id = $1", [matchId]);
+}
+
+export async function deleteOldLoops(matchId: string, beforeLoop: number): Promise<void> {
+  await pool.query("DELETE FROM balls WHERE match_id = $1 AND loop_no < $2", [matchId, beforeLoop]);
+}
+
+export async function liveMatchIds(): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>("SELECT id FROM matches WHERE status = 'live'");
+  return rows.map((row) => row.id);
+}

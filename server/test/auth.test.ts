@@ -17,8 +17,9 @@ async function signup(email = newEmail(), extra = {}) {
   return { res, email, token: res.body.token as string };
 }
 
+// The match does not exist, so an admin gets 404 and no match is started.
 const simulate = (token?: string) => {
-  const req = request(app).post("/api/matches/demo/simulate");
+  const req = request(app).post("/api/matches/no-such-match/simulate");
   return token ? req.set("Authorization", `Bearer ${token}`) : req;
 };
 
@@ -112,7 +113,7 @@ describe("roles", () => {
   it("lets an admin through, and applies a role change at once", async () => {
     const { token, email } = await signup();
     await pool.query("UPDATE users SET role = 'admin' WHERE email = $1", [email]);
-    expect((await simulate(token)).status).toBe(501);
+    expect((await simulate(token)).status).toBe(404);
     await pool.query("UPDATE users SET role = 'fan' WHERE email = $1", [email]);
     expect((await simulate(token)).status).toBe(403);
   });

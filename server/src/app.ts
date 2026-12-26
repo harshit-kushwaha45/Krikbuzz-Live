@@ -2,9 +2,9 @@ import type { NextFunction, Request, Response } from "express";
 import express from "express";
 import helmet from "helmet";
 import { ZodError } from "zod";
-import { authRouter, requireAdmin, requireAuth } from "./auth.js";
+import { authRouter } from "./auth.js";
 import { config } from "./config.js";
-import { pool } from "./db.js";
+import { matchesRouter } from "./matches/routes.js";
 
 export function createApp() {
   const app = express();
@@ -17,19 +17,7 @@ export function createApp() {
   });
 
   app.use("/api/auth", authRouter);
-
-  app.get("/api/matches", async (_req, res) => {
-    const { rows } = await pool.query(
-      `SELECT id, title, team_a AS "teamA", team_b AS "teamB", status
-       FROM matches ORDER BY created_at DESC`,
-    );
-    res.json({ matches: rows });
-  });
-
-  // Phase 2 replaces the 501 with the real simulator.
-  app.post("/api/matches/:id/simulate", requireAuth, requireAdmin, (_req, res) => {
-    res.status(501).json({ error: "The simulator arrives in Phase 2." });
-  });
+  app.use("/api/matches", matchesRouter);
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
@@ -41,7 +29,9 @@ export function createApp() {
       return;
     }
     // Errors from express.json(), such as broken JSON or a body that is too large.
-    const status = (err as { status?: number } | null)?.status;
+    // 22021 is Postgres refusing text it cannot store, such as a null character.
+    const { status: httpStatus, code } = (err ?? {}) as { status?: number; code?: string };
+    const status = code === "22021" ? 400 : httpStatus;
     if (status && status >= 400 && status < 500) {
       res.status(status).json({ error: "Invalid request." });
       return;
