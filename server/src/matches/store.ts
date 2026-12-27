@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Ball, Delivery, MatchState } from "../engine/scoring.js";
 import { applyDelivery, createMatch } from "../engine/scoring.js";
 import { pool } from "../db.js";
@@ -22,7 +23,15 @@ export interface BallMessage extends Ball {
   /** Goes up by one each time a looping match starts again. */
   loop: number;
   commentary: string | null;
+  /** When the ball was stored, in UTC. */
+  at: string;
 }
+
+export const sinceSchema = z.coerce
+  .number("since must be a number.")
+  .int("since must be a whole number.")
+  .min(0, "since cannot be negative.")
+  .max(2_147_483_647, "since is too large.");
 
 const MATCH_COLUMNS = `id, title, team_a AS "teamA", team_b AS "teamB", overs, status, loops,
   loop_no AS "loopNo", last_seq AS "lastSeq"`;
@@ -32,7 +41,7 @@ const BALL_COLUMNS = `'ball' AS type, match_id AS "matchId", seq, loop_no AS loo
   runs_bat AS "runsBat", runs_extra AS "runsExtra", extra_type AS "extraType",
   wicket_kind AS "wicketKind", player_out AS "playerOut",
   score_runs AS "scoreRuns", score_wickets AS "scoreWickets", score_balls AS "scoreBalls",
-  commentary`;
+  commentary, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at`;
 
 export async function listMatches() {
   const { rows } = await pool.query(

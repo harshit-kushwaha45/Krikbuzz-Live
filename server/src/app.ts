@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { NextFunction, Request, Response } from "express";
 import express from "express";
 import helmet from "helmet";
@@ -5,6 +7,9 @@ import { ZodError } from "zod";
 import { authRouter } from "./auth.js";
 import { config } from "./config.js";
 import { matchesRouter } from "./matches/routes.js";
+
+// The built web app. It is missing in development, where Vite serves it instead.
+const WEB_DIR = fileURLToPath(new URL("../../frontend/dist/", import.meta.url));
 
 export function createApp() {
   const app = express();
@@ -22,6 +27,12 @@ export function createApp() {
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });
+
+  if (existsSync(WEB_DIR)) {
+    // Files in /assets have a hash in their name, so browsers can keep them for good.
+    app.use("/assets", express.static(`${WEB_DIR}assets`, { immutable: true, maxAge: "1y" }));
+    app.use(express.static(WEB_DIR));
+  }
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {

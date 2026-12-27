@@ -1,0 +1,87 @@
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { describe, kindOf, scoreAfter } from "./ballText.js";
+import { Board } from "./Board.js";
+import { Feed } from "./Feed.js";
+import type { Snapshot } from "./liveMatch.ts";
+import { LiveMatch } from "./liveMatch.js";
+import { Nav, useView, views } from "./Nav.js";
+import { Now } from "./Now.js";
+import { Scorecard } from "./ScoreCard.js";
+
+const matchId = new URLSearchParams(window.location.search).get("match") ?? "demo";
+
+function connectionText({ connected, match, result }: Snapshot): string {
+  if (!connected) return "Reconnecting";
+  return match?.status === "completed" || (result && matchId !== "demo") ? "Finished" : "Live";
+}
+
+/** Read out by screen readers. Every ball would be too much, so only the big moments. */
+function announcement({ balls, result }: Snapshot): string {
+  if (result) return result;
+  const ball = balls.at(-1);
+  if (!ball || !["wicket", "four", "six"].includes(kindOf(ball))) return "";
+  return `${describe(ball)}. ${scoreAfter(ball)}.`;
+}
+
+function Match({ snapshot }: { snapshot: Snapshot }) {
+  const view = useView();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+  const { match, balls, innings } = snapshot;
+  if (!match) return null;
+  if (match.status === "scheduled" && balls.length === 0) {
+    return (
+      <main className="message">
+        <h1>{match.title}</h1>
+        <p>This match hasn't started. The score will appear here with the first ball.</p>
+      </main>
+    );
+  }
+  return (
+    <div className="match">
+      <Board
+        snapshot={snapshot}
+        connection={connectionText(snapshot)}
+        compact={view !== "live"}
+      />
+      <main aria-label={views[view]}>
+        {view === "live" && <Now snapshot={snapshot} />}
+        {view === "balls" && <Feed balls={balls} teams={[match.teamA, match.teamB]} />}
+        {view === "scorecard" && <Scorecard innings={innings} />}
+      </main>
+      <Nav view={view} />
+    </div>
+  );
+}
+
+export function App() {
+  const live = useMemo(() => new LiveMatch(matchId), []);
+  const snapshot = useSyncExternalStore(live.subscribe, live.getSnapshot);
+
+  return (
+    <>
+      {snapshot.phase === "loading" && (
+        <main className="message" role="status">
+          <h1>Getting the score</h1>
+          <p>This can take up to a minute if nobody has been watching.</p>
+        </main>
+      )}
+      {snapshot.phase === "unreachable" && (
+        <main className="message" role="alert">
+          <h1>Can't reach the match</h1>
+          <p>Check your internet connection. We'll keep trying.</p>
+          <button type="button" onClick={live.retryNow}>Try now</button>
+        </main>
+      )}
+      {snapshot.phase === "not-found" && (
+        <main className="message">
+          <h1>There's no match here</h1>
+          <p>The link may be wrong. <a href="/">Watch the live match</a></p>
+        </main>
+      )}
+      {snapshot.phase === "ready" && <Match snapshot={snapshot} />}
+      <p className="sr-only" aria-live="polite">{announcement(snapshot)}</p>
+    </>
+  );
+}

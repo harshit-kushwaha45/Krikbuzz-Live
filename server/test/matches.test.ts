@@ -90,16 +90,21 @@ describe("runner", () => {
     expect((await request(app).get(`/api/matches/${matchId}`)).status).toBe(200);
   });
 
-  it("lets only one of two servers bowl, and hands over when it stops", async () => {
+  it("lets one of two servers bowl, while both announce every ball", async () => {
     await addMatch(true);
-    const servers = [new MatchRunner(matchId, 5), new MatchRunner(matchId, 5)];
+    const heardBy: number[][] = [[], []];
+    const servers = heardBy.map(
+      (list) => new MatchRunner(matchId, 5, (ball) => list.push(ball.seq)),
+    );
     for (const server of servers) void server.start();
-    await waitFor(() => heard.length >= 6);
+    await waitFor(() => heardBy.every((list) => list.length >= 6));
     await servers[0]!.stop();
-    const before = heard.length;
-    await waitFor(() => heard.length >= before + 3);
+    const before = heardBy[1]!.length;
+    await waitFor(() => heardBy[1]!.length >= before + 3);
     await servers[1]!.stop();
-    expect(seqs(heard)).toEqual(upTo(heard.length));
+    for (const list of heardBy) expect(list).toEqual(list.map((_, i) => list[0]! + i));
+    const { body } = await getBalls();
+    expect(seqs(body.balls)).toEqual(upTo(heardBy[1]!.at(-1)!));
   });
 });
 

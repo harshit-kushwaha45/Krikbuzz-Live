@@ -1,0 +1,56 @@
+import { isLegal } from "../../server/src/engine/scoring.js";
+import { describe, groupByOver } from "./ballText.js";
+import type { Snapshot } from "./liveMatch.js";
+import { Marks } from "./Marks.js";
+
+const runsText = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
+
+/** The live view: the last ball, this over, and who is batting. Nothing else. */
+export function Now({ snapshot }: { snapshot: Snapshot }) {
+  const innings = snapshot.innings.at(-1);
+  const ball = snapshot.balls.at(-1);
+  const over = groupByOver(snapshot.balls).at(-1);
+  if (!innings || !ball || !over) {
+    return <p className="quiet">The first ball is on its way.</p>;
+  }
+  const batters = [innings.striker, innings.nonStriker].flatMap(
+    (name) => innings.batters.find((b) => b.name === name) ?? [],
+  );
+  // Keep the same order, so names don't swap places when the strike changes.
+  batters.sort((a, b) => innings.batters.indexOf(a) - innings.batters.indexOf(b));
+
+  return (
+    <div className="now-view">
+      <section className="card" aria-label="Last ball">
+        <p className="last-ball">{describe(ball)}</p>
+        <p className="quiet">{ball.commentary ?? `${ball.bowler} to ${ball.striker}`}</p>
+        <div className="row-heading">
+          <h2>Over {over.over + 1}</h2>
+          <p className="quiet">{runsText(over.runs)}</p>
+        </div>
+        <Marks balls={over.balls} slots={6 - over.balls.filter(isLegal).length} />
+      </section>
+
+      {batters.length > 0 && (
+        <section className="card">
+          <h2 className="sr-only">Batting</h2>
+          <ul className="batters">
+            {batters.map((b) => (
+              <li key={b.name} data-strike={b.name === innings.striker}>
+                <span className="name">
+                  {b.name}
+                  {b.name === innings.striker && <span className="sr-only"> on strike</span>}
+                </span>
+                <span className="figure">{b.runs}</span>
+                <span className="quiet">{b.balls} {b.balls === 1 ? "ball" : "balls"}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {snapshot.previousResult && (
+        <p className="quiet">Previous match: {snapshot.previousResult}</p>
+      )}
+    </div>
+  );
+}
