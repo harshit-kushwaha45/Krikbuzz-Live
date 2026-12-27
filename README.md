@@ -1,6 +1,29 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with AI. So far: auth and roles, the scoring engine, an always-live `demo` match, a scoreboard that updates on every ball, a prediction game with a live leaderboard, a moderated fan chat, AI commentary, innings summaries and "Ask the match".
+A real-time cricket match centre with AI. Fans follow a match ball by ball, predict the next over, chat, and ask questions that are answered only from match data. A demo match is always being played, so there is something to watch at any time.
+
+![The live screen on a phone and a laptop](docs/screens.png)
+
+| Part of the brief | Where to look |
+|---|---|
+| Accounts and roles | `server/src/auth.ts` |
+| Live feed and simulator | `server/src/engine/`, `server/src/matches/runner.ts` |
+| Real time, reconnect and replay | `server/src/live/hub.ts`, `frontend/src/liveMatch.ts` |
+| Predictions and leaderboard | `server/src/matches/predictions.ts`, `server/src/engine/predictions.ts` |
+| Chat, limit and moderation | `server/src/chat/` |
+| Commentary, summaries, Ask the match | `server/src/commentary/`, `server/src/ask/` |
+
+```mermaid
+flowchart LR
+  Runner["Match runner"] -->|"one SQL statement per ball"| DB[("Postgres")]
+  Writer["Commentary writer"] -->|"checked lines"| Runner
+  AI["AI service"] --> Writer
+  Runner -->|"new ball"| Hub["WebSocket hub"]
+  DB -->|"missed balls"| Hub
+  Hub --> Web["Web app"]
+  Web -->|"predict, chat, ask"| API["REST API"]
+  API --> DB
+```
 
 ## Run it locally
 
@@ -60,9 +83,23 @@ Without `since`, the WebSocket sends only new balls. Each message has a `type`: 
 - **Points appear with the last ball of the over.** The SQL statement that stores the ball also scores the predictions, so an over is scored once, even if the server restarts.
 - **The demo loops forever.** `seq` keeps rising and `loop` counts the replays. The last 5 loops are kept, about an hour of balls.
 
+## The web app
+
+- React, with no chart, UI or state library. The two charts are small SVG components.
+- The browser runs the same scoring engine as the server, so the scorecard, the charts and the answers of "Ask the match" are worked out by one piece of code (`server/src/engine/`).
+- The charts can be read with a mouse, a finger or the arrow keys, and screen readers get the values as text.
+- Animations are off for people who ask their device for less motion.
+
 ## Test the live link
 
-This connects 50 clients, checks that every ball reaches all of them within a second, then drops and reconnects one:
+The first script tries every part of the brief as a new fan: accounts, roles, the feed, replay, predictions and points, chat limits, moderation, and questions with a known answer. It takes about a minute.
+
+```bash
+npm --prefix server run check:live -- https://your-app.onrender.com
+```
+
+
+The second one connects 50 clients, checks that every ball reaches all of them within a second, then drops and reconnects one:
 
 ```bash
 npm --prefix server run loadtest -- https://your-app.onrender.com
@@ -107,6 +144,13 @@ Any OpenAI-style service works (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODELS`). If it
 - If an innings ends part way through an over, that over is scored with the runs it had. An over that is never bowled gives no points.
 - During the last over of the demo, the next over is over 0 of the next match.
 - A late or repeated prediction gets HTTP 409, with `reason` set to `locked` or `duplicate`.
+
+## Choices and limits
+
+- **Postgres only.** Several servers already work without Redis, because each one reads new balls from the database. That costs up to half a second on the servers that are not bowling.
+- **The live feed is simulated.** A real one would replace `nextDelivery` in the runner. Everything after it stays the same.
+- **Tokens last 7 days and cannot be cancelled.** The role is read from the database on each request, so a change of role works at once.
+- **Free hosting sleeps.** The first visit after a quiet time takes about a minute.
 
 ## Conventions
 

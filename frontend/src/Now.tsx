@@ -1,3 +1,4 @@
+import { partnership } from "../../server/src/engine/insights.js";
 import { isLegal } from "../../server/src/engine/scoring.js";
 import { describe, groupByOver } from "./ballText.js";
 import type { Snapshot } from "./liveMatch.js";
@@ -7,6 +8,7 @@ import type { Predictions } from "./usePredictions.js";
 import { openOverId } from "./usePredictions.js";
 
 const runsText = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
+const ballsText = (n: number) => `${n} ${n === 1 ? "ball" : "balls"}`;
 
 /** The live view: the last ball, this over, who is batting, and a way into the game. */
 export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions: Predictions }) {
@@ -19,6 +21,8 @@ export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions
   const batters = [innings.striker, innings.nonStriker].flatMap(
     (name) => innings.batters.find((b) => b.name === name) ?? [],
   );
+  const pair = partnership(snapshot.balls, innings.number);
+  const bowler = innings.bowlers.find((b) => b.name === ball.bowler);
   const summary = snapshot.summaries[0];
   // Keep the same order, so names don't swap places when the strike changes.
   batters.sort((a, b) => innings.batters.indexOf(a) - innings.batters.indexOf(b));
@@ -46,10 +50,22 @@ export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions
                   {b.name === innings.striker && <span className="sr-only"> on strike</span>}
                 </span>
                 <span className="figure">{b.runs}</span>
-                <span className="quiet">{b.balls} {b.balls === 1 ? "ball" : "balls"}</span>
+                <span className="quiet">{ballsText(b.balls)}</span>
               </li>
             ))}
           </ul>
+          <dl className="facts">
+            <div>
+              <dt>Partnership</dt>
+              <dd>{pair.runs} <span className="quiet">from {ballsText(pair.balls)}</span></dd>
+            </div>
+            {bowler && (
+              <div>
+                <dt>{bowler.name}</dt>
+                <dd>{bowler.wickets}/{bowler.runs} <span className="quiet">in {bowler.overs}</span></dd>
+              </div>
+            )}
+          </dl>
         </section>
       )}
       {snapshot.open && snapshot.match?.status !== "completed" && (

@@ -47,11 +47,14 @@ type Facts = ReturnType<typeof inningsFacts>;
 /** Used when the AI is not available. Also true to the data, only less lively. */
 function plainSummary(facts: Facts) {
   const { topBatter, topBowler, team } = facts;
+  const bowling = topBowler.wickets > 0
+    ? `${topBowler.name} took ${plural(topBowler.wickets, "wicket")} for ${topBowler.runs}.`
+    : "No bowler took a wicket.";
   return {
     headline: team[3]!,
     highlights: [
       `${topBatter.name} made ${topBatter.runs} off ${plural(topBatter.balls, "ball")}.`,
-      `${topBowler.name} took ${plural(topBowler.wickets, "wicket")} for ${topBowler.runs}.`,
+      bowling,
       `${team[0]}, with ${team[2]}.`,
     ],
   };

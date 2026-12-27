@@ -1,3 +1,4 @@
+import { overTotals, partnership } from "../engine/insights.js";
 import type { Ball, BatterLine, BowlerLine, Innings, MatchState } from "../engine/scoring.js";
 import { formatOvers, runRate } from "../engine/scoring.js";
 import { normalise } from "../chat/wordRules.js";
@@ -110,20 +111,6 @@ function playerAnswer({ state }: MatchData, lookup: Lookup): string | null {
   return parts.length > 0 ? parts.join(" ") : `${name} has not batted or bowled yet.`;
 }
 
-function overRuns(balls: Ball[]) {
-  const totals: { innings: number; over: number; bowler: string; runs: number; wickets: number }[] = [];
-  for (const ball of balls) {
-    let last = totals.at(-1);
-    if (last?.innings !== ball.innings || last.over !== ball.over) {
-      last = { innings: ball.innings, over: ball.over, bowler: ball.bowler, runs: 0, wickets: 0 };
-      totals.push(last);
-    }
-    last.runs += ball.runsBat + ball.runsExtra;
-    last.wickets += ball.wicketKind ? 1 : 0;
-  }
-  return totals;
-}
-
 function chaseAnswer(state: MatchState): string {
   const now = current(state);
   if (state.result) return `The chase is over. ${state.result}.`;
@@ -231,13 +218,13 @@ export function lookUp(data: MatchData, lookup: Lookup): string | null {
       return `${plural(total, "run")} ${total === 1 ? "has" : "have"} come from extras: ${parts[0]} from wides, ${parts[1]} from no balls, ${parts[2]} from byes and ${parts[3]} from leg byes.`;
     }
     case "last_over": {
-      const last = overRuns(balls).at(-1)!;
+      const last = overTotals(balls).at(-1)!;
       const live = now.bowler !== null && !now.complete;
       const wickets = last.wickets > 0 ? ` and ${plural(last.wickets, "wicket")}` : "";
       return `Over ${last.over + 1} ${live ? "has gone for" : "went for"} ${plural(last.runs, "run")}${wickets}${live ? " so far" : ""}, bowled by ${last.bowler}.`;
     }
     case "best_over": {
-      const all = overRuns(balls).filter(
+      const all = overTotals(balls).filter(
         (o) => inningsFor(data, lookup).some((i) => i.number === o.innings),
       );
       if (all.length === 0) return null;
@@ -247,12 +234,8 @@ export function lookUp(data: MatchData, lookup: Lookup): string | null {
     }
     case "partnership": {
       if (now.complete) return "There is no partnership at the moment, because the innings is over.";
-      const mine = balls.filter((b) => b.innings === now.number);
-      const start = mine.findLastIndex((b) => b.wicketKind !== null) + 1;
-      const together = mine.slice(start);
-      const runs = together.reduce((n, b) => n + b.runsBat + b.runsExtra, 0);
-      const faced = together.filter((b) => b.extraType !== "wide").length;
-      return `${now.striker} and ${now.nonStriker} have added ${plural(runs, "run")} off ${plural(faced, "ball")}.`;
+      const pair = partnership(balls, now.number);
+      return `${now.striker} and ${now.nonStriker} have added ${plural(pair.runs, "run")} off ${plural(pair.balls, "ball")}.`;
     }
   }
 }

@@ -1,27 +1,52 @@
 import { useEffect, useRef, useState } from "react";
+import { milestone } from "../../server/src/engine/insights.js";
+import { Badge } from "./Badge.js";
 import { kindOf } from "./ballText.js";
 import type { LiveBall, Snapshot } from "./liveMatch.js";
 import { useTheme } from "./theme.js";
+import { Worm } from "./Worm.js";
 
 const bigWords: Partial<Record<string, string>> = { wicket: "Out", four: "Four", six: "Six" };
 
-/** Fills the score area for a second after a boundary or a wicket. */
-function Moment({ ball }: { ball: LiveBall | undefined }) {
-  const [shown, setShown] = useState<LiveBall | null>(null);
+interface Big {
+  seq: number;
+  kind: string;
+  word: string;
+  name?: string;
+}
+
+/** A fifty or hundred beats the boundary that completed it. */
+function bigMoment(balls: LiveBall[]): Big | null {
+  const ball = balls.at(-1)!;
+  const reached = milestone(balls);
+  if (reached) {
+    return { seq: ball.seq, kind: "milestone", word: String(reached.runs), name: reached.player };
+  }
+  const kind = kindOf(ball);
+  const word = bigWords[kind];
+  return word ? { seq: ball.seq, kind, word } : null;
+}
+
+/** Fills the score area for a moment after a boundary, a wicket, a fifty or a hundred. */
+function Moment({ balls }: { balls: LiveBall[] }) {
+  const [shown, setShown] = useState<Big | null>(null);
   const previousSeq = useRef<number | null>(null);
+  const seq = balls.at(-1)?.seq;
 
   useEffect(() => {
-    if (!ball) return;
+    if (seq === undefined) return;
     // Balls arriving one by one are live. A jump means a replay, which stays quiet.
-    const isLive = previousSeq.current !== null && ball.seq === previousSeq.current + 1;
-    previousSeq.current = ball.seq;
-    setShown(isLive && bigWords[kindOf(ball)] ? ball : null);
-  }, [ball]);
+    const isLive = previousSeq.current !== null && seq === previousSeq.current + 1;
+    if (seq === previousSeq.current) return; // Only the commentary changed.
+    previousSeq.current = seq;
+    setShown(isLive ? bigMoment(balls) : null);
+  }, [seq, balls]);
 
   if (!shown) return null;
   return (
-    <p className="moment" key={shown.seq} data-kind={kindOf(shown)} aria-hidden="true">
-      <span>{bigWords[kindOf(shown)]}</span>
+    <p className="moment" key={shown.seq} data-kind={shown.kind} aria-hidden="true">
+      <span>{shown.word}</span>
+      {shown.name && <strong>{shown.name}</strong>}
     </p>
   );
 }
@@ -58,7 +83,8 @@ export function Board({ snapshot, connection, compact }: {
   compact: boolean;
 }) {
   const innings = snapshot.innings.at(-1);
-  if (!innings) return null;
+  if (!innings || !snapshot.match) return null;
+  const first = innings.number === 2 ? snapshot.innings[0] : undefined;
   const text = headline(snapshot);
 
   return (
@@ -70,21 +96,35 @@ export function Board({ snapshot, connection, compact }: {
       </header>
       <p className="tagline">The game, in real time.</p>
       <div className="now">
-        <h1>{innings.battingTeam}</h1>
+        <div className="sides">
+          <Badge team={innings.battingTeam} away={innings.number === 2} />
+          <h1>{innings.battingTeam}</h1>
+          <p className="other-side">
+            <span className="sr-only">
+              {innings.bowlingTeam} {first ? `made ${first.runs} for ${first.wickets}` : "bowling"}
+            </span>
+            {first && <span aria-hidden="true">{first.runs}/{first.wickets}</span>}
+            <Badge team={innings.bowlingTeam} away={innings.number === 1} quiet />
+          </p>
+        </div>
         <p className="score">
           <span className="sr-only">
             {innings.runs} for {innings.wickets}, {innings.overs} overs
           </span>
-          <span aria-hidden="true" className="runs">{innings.runs}</span>
+          <span aria-hidden="true" className="runs" key={innings.runs}>{innings.runs}</span>
           <span aria-hidden="true" className="wickets">/{innings.wickets}</span>
         </p>
         <p className="overs">
           <span>{innings.overs}<span className="overs-word"> overs</span></span>
           <span className="rate">{innings.runRate.toFixed(2)} an over</span>
+          {innings.requiredRate !== null && !snapshot.result && (
+            <span className="rate">{innings.requiredRate.toFixed(2)} needed</span>
+          )}
         </p>
         {text && <p className="headline">{text}</p>}
       </div>
-      <Moment ball={snapshot.balls.at(-1)} />
+      <Worm balls={snapshot.balls} innings={snapshot.innings} overs={snapshot.match.overs} />
+      <Moment balls={snapshot.balls} />
     </section>
   );
 }

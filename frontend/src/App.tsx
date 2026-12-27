@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { milestone } from "../../server/src/engine/insights.js";
 import { describe, kindOf, scoreAfter } from "./ballText.js";
 import { Ask } from "./Ask.js";
 import { Board } from "./Board.js";
@@ -24,7 +25,10 @@ function connectionText({ connected, match, result }: Snapshot): string {
 function announcement({ balls, result }: Snapshot): string {
   if (result) return result;
   const ball = balls.at(-1);
-  if (!ball || !["wicket", "four", "six"].includes(kindOf(ball))) return "";
+  if (!ball) return "";
+  const reached = milestone(balls);
+  if (reached) return `${reached.runs} for ${reached.player}. ${scoreAfter(ball)}.`;
+  if (!["wicket", "four", "six"].includes(kindOf(ball))) return "";
   return `${describe(ball)}. ${scoreAfter(ball)}.`;
 }
 
@@ -64,6 +68,8 @@ function Match({ live, snapshot }: { live: LiveMatch; snapshot: Snapshot }) {
         {view === "scorecard" && (
           <Scorecard
             innings={innings}
+            balls={balls}
+            overs={match.overs}
             summaries={snapshot.summaries.filter((s) => s.loop === snapshot.loop)}
           />
         )}

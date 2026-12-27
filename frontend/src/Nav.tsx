@@ -30,9 +30,12 @@ export function useView(): View {
 }
 
 export function Nav({ view, newMessages }: { view: View; newMessages: boolean }) {
+  const names = Object.keys(menu) as (keyof typeof menu)[];
+  const index = names.findIndex((name) => name === view);
   return (
     <nav className="dock" aria-label="Match">
-      {(Object.keys(menu) as (keyof typeof menu)[]).map((name) => (
+      {index >= 0 && <span className="pill" style={{ translate: `${index * 100}%` }} />}
+      {names.map((name) => (
         <a key={name} href={`#${name}`} aria-current={view === name ? "page" : undefined}>
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
             <path d={icons[name]} />
