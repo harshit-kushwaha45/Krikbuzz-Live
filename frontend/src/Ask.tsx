@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./session.js";
+import { speak, useVoice } from "./useVoice.js";
 
 interface Exchange {
   id: number;
@@ -22,6 +23,10 @@ export function Ask({ matchId }: { matchId: string }) {
   const [exchanges, setExchanges] = useState(saved);
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  const voice = useVoice({
+    onWords: setText,
+    onDone: (question) => void ask(question, true),
+  });
   const waiting = exchanges.some((e) => e.answer === null);
 
   useEffect(() => {
@@ -29,7 +34,8 @@ export function Ask({ matchId }: { matchId: string }) {
     if (exchanges.length > 0) end.current?.scrollIntoView({ block: "end" });
   }, [exchanges]);
 
-  async function ask(question: string) {
+  /** A question that was spoken also gets a spoken answer. */
+  async function ask(question: string, spoken = false) {
     if (!question.trim() || waiting) return;
     const id = Date.now();
     setText("");
@@ -41,6 +47,7 @@ export function Ask({ matchId }: { matchId: string }) {
         `/matches/${encodeURIComponent(matchId)}/ask`, { question },
       );
       finish({ answer });
+      if (spoken) speak(answer);
     } catch (err) {
       finish({ answer: (err as Error).message, failed: true });
     }
@@ -64,6 +71,7 @@ export function Ask({ matchId }: { matchId: string }) {
       </ol>
       <div ref={end} className="ask-end" />
       <div className="composer">
+        {voice.error && <p className="form-error" role="alert">{voice.error}</p>}
         <div className="quick" role="group" aria-label="Example questions">
           {SUGGESTIONS.map((question) => (
             <button key={question} type="button" disabled={waiting} onClick={() => ask(question)}>
@@ -84,10 +92,25 @@ export function Ask({ matchId }: { matchId: string }) {
             maxLength={200}
             autoComplete="off"
             enterKeyHint="send"
-            placeholder="Ask about this match"
+            placeholder={voice.listening ? "Listening" : "Ask about this match"}
             onChange={(event) => setText(event.target.value)}
           />
-          <button type="submit" className="primary" disabled={!text.trim() || waiting}>Ask</button>
+          {voice.supported && (voice.listening || !text) ? (
+            <button
+              type="button"
+              className="primary mic"
+              aria-label={voice.listening ? "Stop listening" : "Ask with your voice"}
+              data-listening={voice.listening}
+              disabled={waiting}
+              onClick={voice.listening ? voice.stop : voice.start}
+            >
+              <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                <path d={voice.listening ? "M7.5 7.5h9v9h-9z" : "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"} />
+              </svg>
+            </button>
+          ) : (
+            <button type="submit" className="primary" disabled={!text.trim() || waiting}>Ask</button>
+          )}
         </form>
       </div>
     </div>

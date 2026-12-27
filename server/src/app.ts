@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from "express";
 import express from "express";
 import helmet from "helmet";
 import { ZodError } from "zod";
+import { alertsRouter } from "./alerts/routes.js";
 import { askRouter } from "./ask/routes.js";
 import { authRouter } from "./auth.js";
 import { chatRouter } from "./chat/routes.js";
@@ -26,6 +27,7 @@ export function createApp() {
   app.use("/api/auth", authRouter);
   app.use("/api/matches/:id/chat", chatRouter);
   app.use("/api/matches/:id/ask", askRouter);
+  app.use("/api/matches/:id/alerts", alertsRouter);
   app.use("/api/matches", matchesRouter);
 
   app.use("/api", (_req, res) => {

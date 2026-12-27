@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createApp } from "../src/app.js";
 import type { Lookup, LookupName } from "../src/ask/lookups.js";
 import { LOOKUPS, lookUp } from "../src/ask/lookups.js";
-import { understandLocally } from "../src/ask/understand.js";
+import { fixNames, understandLocally } from "../src/ask/understand.js";
 import { numbersIn } from "../src/commentary/grounding.js";
 import { pool } from "../src/db.js";
 import type { Ball } from "../src/engine/scoring.js";
@@ -24,6 +24,33 @@ function play(seed: number, stopAfter = Infinity) {
   }
   return { state, balls };
 }
+
+describe("names that are almost right", () => {
+  const { state } = play(1, 1);
+
+  it("are corrected, as after a voice question", () => {
+    const player = (question: string) => understandLocally(question, state)?.[0]?.player;
+    expect(player("How many runs did Nihal Tambe score?")).toBe("Nihal Tambde");
+    expect(player("how is velker doing")).toBe("Aarav Velkar");
+    expect(player("Harshal Negval wickets")).toBe("Harshil Negwal");
+  });
+
+  it("leaves every word of the known questions alone", () => {
+    for (const words of [
+      "who is the best bowler", "how many runs in the last over",
+      "what is the required run rate", "tell me about the partnership", "will it rain today",
+      "who won the toss", "which stadium is this", "how old is the captain",
+    ]) {
+      expect(fixNames(words, state)).toBe(words);
+    }
+  });
+
+  it("does not turn a real star into one of our players", () => {
+    for (const name of ["kohli", "virat", "rohit", "bumrah", "dhoni", "sachin", "hardik", "jadeja"]) {
+      expect(fixNames(name, state)).toBe(name);
+    }
+  });
+});
 
 describe("lookups", () => {
   it("agree with a separate count of the balls", () => {

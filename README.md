@@ -12,6 +12,9 @@ A real-time cricket match centre with AI. Fans follow a match ball by ball, pred
 | Predictions and leaderboard | `server/src/matches/predictions.ts`, `server/src/engine/predictions.ts` |
 | Chat, limit and moderation | `server/src/chat/` |
 | Commentary, summaries, Ask the match | `server/src/commentary/`, `server/src/ask/` |
+| Bonus: offline scorecard | `frontend/sw.js`, `frontend/src/savedMatch.ts` |
+| Bonus: voice questions | `frontend/src/useVoice.ts` |
+| Bonus: wicket alerts | `server/src/alerts/`, `frontend/src/useAlerts.ts` |
 
 ```mermaid
 flowchart LR
@@ -67,6 +70,8 @@ Open http://localhost:5173.
 | POST | `/api/matches/:id/chat` | Logged in. `{ text }`, up to 300 characters |
 | GET | `/api/matches/:id/chat?after=<id>` | Public. The latest messages |
 | POST | `/api/matches/:id/ask` | Public. `{ question }` returns `{ answer, answered }` |
+| GET | `/api/matches/:id/alerts` | Public. The key a browser needs to subscribe |
+| POST | `/api/matches/:id/alerts` | Public. A browser push subscription, for the match being played now |
 | GET | `/api/matches/:id/summaries` | Public. Headline and highlights of the latest innings |
 | POST | `/api/matches/:id/simulate` | Admin only. Starts a match |
 | WebSocket | `/ws?matchId=<id>&since=<seq>` | Public. Missed balls first, then live ones |
@@ -89,6 +94,16 @@ Without `since`, the WebSocket sends only new balls. Each message has a `type`: 
 - The browser runs the same scoring engine as the server, so the scorecard, the charts and the answers of "Ask the match" are worked out by one piece of code (`server/src/engine/`).
 - The charts can be read with a mouse, a finger or the arrow keys, and screen readers get the values as text.
 - Animations are off for people who ask their device for less motion.
+
+## Offline, voice and alerts
+
+These need the built app (`npm --prefix frontend run build`, then http://localhost:4000), because development has no service worker. On a phone they need an `https` link.
+
+**Offline scorecard.** The service worker saves the app, and the app saves the balls of the current match on the device. Without internet, or while a free server is waking up, the last score appears at once with the time it is from. When the connection is back, the app asks only for the balls it missed. If the server has moved on to another match, it starts fresh.
+
+**Voice questions.** The microphone on "Ask the match" uses the browser's own speech recognition, and the answer is read out. The spoken question goes through the same rules as a typed one. Names that are heard almost right are matched to the closest player, and the answer always says the full name. Chrome sends the recording to Google to turn it into text. Browsers without speech recognition, such as Firefox, show no microphone.
+
+**Wicket alerts.** No account is needed. Alerts last until the end of the current match, because the demo never stops. The server that bowls the ball sends the alert, so two servers never send it twice. The signing keys are made on first use and kept in the database. The server only sends to the push services of the known browsers, so nobody can use it to reach other addresses.
 
 ## Test the live link
 

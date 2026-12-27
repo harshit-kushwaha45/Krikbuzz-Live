@@ -32,6 +32,8 @@ const LOOPS_TO_KEEP = 5;
  */
 export const matchEvents = new EventEmitter<{
   ball: [BallMessage];
+  /** Only on the server that bowled the ball, so an alert is sent once. */
+  bowled: [ball: BallMessage, matchOver: boolean];
   /** Lines for balls that were sent without one. */
   commentary: [matchId: string, lines: LateLine[]];
   summary: [Summary];
@@ -162,6 +164,7 @@ export class MatchRunner {
     }
     live.lastSeq = saved.seq;
     this.announce(saved);
+    matchEvents.emit("bowled", saved, matchOver);
     this.writer.ballStored(index, saved.commentary !== null);
     if (currentInnings(live.state).complete) this.summariseLater();
 

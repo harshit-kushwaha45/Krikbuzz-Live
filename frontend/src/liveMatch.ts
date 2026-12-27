@@ -4,6 +4,7 @@ import type { Ball, MatchState } from "../../server/src/engine/scoring.js";
 import { applyDelivery, createMatch } from "../../server/src/engine/scoring.js";
 import type { InningsView } from "../../server/src/engine/view.js";
 import { inningsView } from "../../server/src/engine/view.js";
+import { forgetMatch, readMatch, saveMatch } from "./savedMatch.js";
 import type { ChatMessage } from "./useChat.js";
 
 export interface LiveBall extends Ball {
@@ -30,7 +31,7 @@ interface LateCommentary {
   lines: { seq: number; text: string }[];
 }
 
-interface MatchInfo {
+export interface MatchInfo {
   title: string;
   teamA: string;
   teamB: string;
@@ -38,6 +39,7 @@ interface MatchInfo {
   status: "scheduled" | "live" | "completed";
   loop: number;
   loopStartSeq: number;
+  lastSeq: number;
 }
 
 export interface FinishedOver {
@@ -69,6 +71,8 @@ export interface Snapshot {
 /** No news for this long on a live match means the connection is dead. */
 const SILENCE_MS = 10_000;
 const MAX_RETRY_MS = 8000;
+/** How often the match is written to the device while it goes on. */
+const SAVE_MS = 5000;
 
 /**
  * Follows one match. Keeps the last sequence number it has scored, so after a lost
@@ -86,6 +90,11 @@ export class LiveMatch {
   private balls: LiveBall[] = [];
   private loop = 0;
   private lastSeq = 0;
+  /** The sequence number before the first ball of this run. */
+  private firstSeq = 0;
+  /** False while showing a match from the device that the server has not confirmed yet. */
+  private confirmed = false;
+  private saveTimer: number | undefined;
   private previousResult: string | null = null;
   private lastOver: FinishedOver | null = null;
   private socket: WebSocket | null = null;
@@ -125,9 +134,15 @@ export class LiveMatch {
     void this.connect();
   };
 
+  /** Without this, an open connection takes seconds to notice that the network is gone. */
+  private readonly lostNetwork = () => this.retryLater();
+
   private start(): void {
     this.stopped = false;
+    if (!this.state) this.showSaved();
     window.addEventListener("online", this.retryNow);
+    window.addEventListener("offline", this.lostNetwork);
+    window.addEventListener("pagehide", this.save);
     void this.connect();
   }
 
@@ -135,13 +150,16 @@ export class LiveMatch {
     this.stopped = true;
     this.turn += 1;
     window.removeEventListener("online", this.retryNow);
+    window.removeEventListener("offline", this.lostNetwork);
+    window.removeEventListener("pagehide", this.save);
+    this.save();
     window.clearTimeout(this.retryTimer);
     this.disconnect();
   }
 
   private async connect(): Promise<void> {
     const turn = ++this.turn;
-    if (!this.state && !(await this.loadMatch(turn))) return;
+    if (!this.confirmed && !(await this.loadMatch(turn))) return;
 
     const url = new URL("/ws", window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -181,16 +199,25 @@ export class LiveMatch {
       });
       if (turn !== this.turn) return false;
       if (res.status === 404) {
+        forgetMatch(this.matchId);
         this.publish({ phase: "not-found" });
         return false;
       }
       if (!res.ok) throw new Error(`Server answered ${res.status}.`);
       const { match } = (await res.json()) as { match: MatchInfo };
       if (turn !== this.turn) return false;
-      this.state = createMatch(match);
-      this.balls = [];
-      this.loop = match.loop;
-      this.lastSeq = match.loopStartSeq;
+      // Go on from the match on the device if it is still the one being played.
+      const goesOn = this.state !== null && this.loop === match.loop &&
+        this.firstSeq === match.loopStartSeq && this.lastSeq <= match.lastSeq;
+      if (!goesOn) {
+        this.state = createMatch(match);
+        this.balls = [];
+        this.loop = match.loop;
+        this.firstSeq = match.loopStartSeq;
+        this.lastSeq = match.loopStartSeq;
+        this.lastOver = null;
+      }
+      this.confirmed = true;
       this.publish({ phase: "ready", match });
       return true;
     } catch {
@@ -202,11 +229,43 @@ export class LiveMatch {
     }
   }
 
+  /** Shows the match kept on this device at once, before the server has answered. */
+  private showSaved(): void {
+    const saved = readMatch(this.matchId);
+    const first = saved?.balls[0];
+    if (!saved || !first) return;
+    try {
+      const state = createMatch(saved.match);
+      for (const ball of saved.balls) applyDelivery(state, ball);
+      const finished = finishedOver(state);
+      this.state = state;
+      this.balls = saved.balls;
+      this.loop = first.loop;
+      this.firstSeq = first.seq - 1;
+      this.lastSeq = saved.balls.at(-1)!.seq;
+      this.previousResult = saved.previousResult;
+      this.lastOver = finished && { loop: first.loop, ...finished };
+      this.publish({ phase: "ready", match: saved.match, summaries: saved.summaries });
+    } catch {
+      forgetMatch(this.matchId); // A copy that cannot be read is of no use.
+    }
+  }
+
+  private readonly save = () => {
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    const { match, summaries } = this.snapshot;
+    if (!this.confirmed || !match || this.balls.length === 0) return;
+    const { balls, previousResult } = this;
+    saveMatch(this.matchId, { match, balls, summaries, previousResult });
+  };
+
   private onBall(ball: LiveBall): void {
     if (!this.state || ball.seq <= this.lastSeq) return;
     if (ball.seq !== this.lastSeq + 1) {
       // Away for so long that the server no longer has the next ball. Start fresh.
       this.state = null;
+      this.confirmed = false;
       this.disconnect();
       void this.connect();
       return;
@@ -216,6 +275,7 @@ export class LiveMatch {
       this.state = createMatch(this.state);
       this.balls = [];
       this.loop = ball.loop;
+      this.firstSeq = ball.seq - 1;
     }
     applyDelivery(this.state, ball);
     const finished = finishedOver(this.state);
@@ -230,6 +290,7 @@ export class LiveMatch {
     this.frame ??= requestAnimationFrame(() => {
       this.frame = undefined;
       this.publish({});
+      this.saveTimer ??= window.setTimeout(this.save, SAVE_MS);
     });
   }
 

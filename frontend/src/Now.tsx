@@ -1,5 +1,6 @@
 import { partnership } from "../../server/src/engine/insights.js";
 import { isLegal } from "../../server/src/engine/scoring.js";
+import { AlertsCard } from "./AlertsCard.js";
 import { describe, groupByOver } from "./ballText.js";
 import type { Snapshot } from "./liveMatch.js";
 import { Marks } from "./Marks.js";
@@ -11,7 +12,11 @@ const runsText = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
 const ballsText = (n: number) => `${n} ${n === 1 ? "ball" : "balls"}`;
 
 /** The live view: the last ball, this over, who is batting, and a way into the game. */
-export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions: Predictions }) {
+export function Now({ matchId, snapshot, predictions }: {
+  matchId: string;
+  snapshot: Snapshot;
+  predictions: Predictions;
+}) {
   const innings = snapshot.innings.at(-1);
   const ball = snapshot.balls.at(-1);
   const over = groupByOver(snapshot.balls).at(-1);
@@ -78,6 +83,7 @@ export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions
         <span>Have a question about the match?</span>
         <strong className="secondary">Ask</strong>
       </a>
+      {snapshot.match?.status === "live" && <AlertsCard matchId={matchId} loop={snapshot.loop} />}
       {summary && (
         <SummaryCard
           summary={summary}

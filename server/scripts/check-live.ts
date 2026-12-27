@@ -146,6 +146,24 @@ const last = await replay();
 const lines = last.balls.filter((b: any) => b.commentary).length;
 console.log(`INFO  ${lines} of ${last.balls.length} balls have AI commentary. It is written only while someone watches.`);
 
+console.log("\nPhone app and alerts");
+const manifest = await fetch(`${base}/manifest.webmanifest`);
+const worker = await fetch(`${base}/sw.js`);
+report(
+  manifest.ok && /javascript/.test(worker.headers.get("content-type") ?? "") &&
+    !(await worker.text()).includes("__FILES__"),
+  "The app can be installed and opened offline",
+);
+if (!/^http:\/\/(localhost|127)/.test(base)) {
+  report(base.startsWith("https:"), "The link uses https, which phones need for this", base);
+}
+const alerts = await call("GET", `${demo}/alerts`);
+report(Boolean(alerts.data?.publicKey), "The key for wicket alerts is ready", alerts);
+const aimed = await call("POST", `${demo}/alerts`, {
+  endpoint: "https://localhost/x", keys: { p256dh: "x", auth: "x" },
+});
+report(aimed.status === 400, "Alerts can't be sent to an address that is not a push service", aimed.status);
+
 console.log("\nChat");
 const abuse = await call("POST", `${demo}/chat`, { text: "you b1tch" }, token);
 report(abuse.status === 422, "Abuse is blocked with 422", abuse);

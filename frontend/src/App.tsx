@@ -9,6 +9,7 @@ import type { Snapshot } from "./liveMatch.js";
 import { LiveMatch } from "./liveMatch.js";
 import { Nav, useView, views } from "./Nav.js";
 import { Now } from "./Now.js";
+import { OfflineNote } from "./OfflineNote.js";
 import { Predict } from "./Predict.js";
 import { Scorecard } from "./ScoreCard.js";
 import { useChat } from "./useChat.js";
@@ -17,7 +18,7 @@ import { usePredictions } from "./usePredictions.js";
 const matchId = new URLSearchParams(window.location.search).get("match") ?? "demo";
 
 function connectionText({ connected, match, result }: Snapshot): string {
-  if (!connected) return "Reconnecting";
+  if (!connected) return navigator.onLine ? "Reconnecting" : "Offline";
   return match?.status === "completed" || (result && matchId !== "demo") ? "Finished" : "Live";
 }
 
@@ -63,7 +64,8 @@ function Match({ live, snapshot }: { live: LiveMatch; snapshot: Snapshot }) {
         compact={view !== "live"}
       />
       <main aria-label={views[view]}>
-        {view === "live" && <Now snapshot={snapshot} predictions={predictions} />}
+        <OfflineNote connected={snapshot.connected} lastBallAt={balls.at(-1)?.at} />
+        {view === "live" && <Now matchId={matchId} snapshot={snapshot} predictions={predictions} />}
         {view === "balls" && <Feed balls={balls} teams={[match.teamA, match.teamB]} />}
         {view === "scorecard" && (
           <Scorecard

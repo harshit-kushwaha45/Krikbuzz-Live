@@ -31,8 +31,8 @@ const phrases: Record<Exclude<LookupName, "player">, string[]> = {
   bowling_now: ["bowling", "bowler"],
   last_wicket: ["last wicket", "latest wicket", "last out", "got out last", "recent wicket"],
   wickets: ["wickets", "wickets down", "wickets fallen", "wickets lost", "out"],
-  sixes: ["sixes", "six", "most sixes", "total sixes"],
-  fours: ["fours", "four", "boundaries", "most fours", "total fours"],
+  sixes: ["sixes", "six", "6s", "6", "most sixes", "total sixes"],
+  fours: ["fours", "four", "4s", "4", "boundaries", "most fours", "total fours"],
   extras: ["extras", "wides", "no balls", "byes", "leg byes"],
   last_over: ["last over", "this over", "latest over", "runs last over", "runs this over", "current over"],
   best_over: ["best over", "biggest over", "most expensive over", "most runs over", "highest over", "expensive over"],
@@ -57,8 +57,50 @@ const FILLER = new Set(
 /** Filler words that are part of some phrases, tried both with and without. */
 const SOMETIMES = new Set(["this", "current", "got", "on"]);
 
+const PLAYER_WORDS = new Set(
+  `run runs score ball balls wicket wickets out batting bowling bowled six sixes four fours doing
+  strike rate`.split(/\s+/),
+);
+const KNOWN_WORDS = new Set([
+  ...FILLER, ...PLAYER_WORDS, ...Object.values(phrases).flat().flatMap((p) => p.split(" ")),
+]);
+
+/** How many letters have to be added, removed or changed to turn one word into the other. */
+function lettersApart(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const change = row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1);
+      next.push(Math.min(change, row[j]! + 1, next[j - 1]! + 1));
+    }
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Corrects a player's name that was typed or heard almost right, such as "Tambe" for "Tambde".
+ * The answer always says the player's full name, so a wrong guess is easy to see.
+ */
+export function fixNames(text: string, state: MatchState): string {
+  const names = [...squad(state.teamA), ...squad(state.teamB)].flatMap((p) => normalise(p).split(" "));
+  return text.split(" ").map((word) => {
+    if (word.length < 4 || KNOWN_WORDS.has(word) || names.includes(word)) return word;
+    const allowed = word.length >= 6 ? 2 : 1;
+    const close = names
+      .map((name) => ({ name, apart: name[0] === word[0] ? lettersApart(word, name) : Infinity }))
+      .filter(({ apart }) => apart <= allowed)
+      .sort((a, b) => a.apart - b.apart);
+    // Two names that are equally close would be a guess.
+    return close[0] && close[0].apart !== close[1]?.apart ? close[0].name : word;
+  }).join(" ");
+}
+
 export function understandLocally(question: string, state: MatchState): Lookup[] | null {
-  let text = ` ${normalise(question).replace(/['\u2019]s\b/g, "").replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ")} `;
+  const plain = normalise(question).replace(/['\u2019]s\b/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  let text = ` ${fixNames(plain, state)} `;
   const lookup: Omit<Lookup, "name"> = {};
 
   const innings = text.match(/ (first|1st|second|2nd) innings /);
@@ -89,8 +131,7 @@ export function understandLocally(question: string, state: MatchState): Lookup[]
   const strict = words.filter((w) => !FILLER.has(w));
   const loose = words.filter((w) => !FILLER.has(w) || SOMETIMES.has(w));
   if (lookup.player) {
-    const known = new Set("run runs score ball balls wicket wickets out batting bowling bowled six sixes four fours doing strike rate".split(" "));
-    return strict.every((w) => known.has(w)) ? [{ name: "player", ...lookup }] : null;
+    return strict.every((w) => PLAYER_WORDS.has(w)) ? [{ name: "player", ...lookup }] : null;
   }
   const name = byKey.get(keyOf(loose)) ?? byKey.get(keyOf(strict));
   return name ? [{ name, ...lookup }] : null;

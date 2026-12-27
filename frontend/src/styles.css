@@ -123,8 +123,8 @@ h1, .last-ball, .headline, .feed h2, .next-over h2, .leaderboard h2, .sign-in h2
 }
 .connection[data-state="Live"] { color: var(--accent); }
 .connection[data-state="Live"]::before { background: var(--accent); }
-.connection[data-state="Reconnecting"] { color: var(--ink); }
-.connection[data-state="Reconnecting"]::before { background: var(--wicket); }
+.connection:is([data-state="Reconnecting"], [data-state="Offline"]) { color: var(--ink); }
+.connection:is([data-state="Reconnecting"], [data-state="Offline"])::before { background: var(--wicket); }
 .theme {
   display: grid;
   place-items: center;
@@ -430,6 +430,25 @@ main { padding: 0.75rem 1.25rem 7.5rem; }
 }
 .teaser .secondary { color: var(--ink); background: var(--line); }
 
+.alerts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; font-weight: 600; }
+.alerts > p:first-child { flex: 1; }
+.alerts button {
+  min-height: 2.5rem;
+  padding: 0 1.125rem;
+  font-weight: 700;
+  background: var(--line);
+  border: 0;
+  border-radius: 1.5rem;
+}
+.alerts .form-error { flex-basis: 100%; }
+.offline-note {
+  margin: 0 -0.5rem 0.75rem;
+  padding: 0.875rem 1.25rem;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
 .summary { display: grid; gap: 0.5rem; }
 .summary h2 { font-size: 1.5rem; line-height: 1.2; text-wrap: balance; }
 [data-theme="light"] .summary h2 { font-size: 1.875rem; line-height: 1.1; }
@@ -557,7 +576,7 @@ main { padding: 0.75rem 1.25rem 7.5rem; }
   background: none;
   border: 0;
 }
-.close svg, .dock svg {
+.close svg, .dock svg, .mic svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.75;
@@ -638,6 +657,12 @@ main { padding: 0.75rem 1.25rem 7.5rem; }
 }
 .composer input::placeholder { color: var(--soft); opacity: 1; }
 .composer .primary { min-height: 3rem; padding: 0 1.25rem; }
+.composer .mic { display: grid; place-items: center; width: 3rem; padding: 0; }
+.mic[data-listening="true"] svg { fill: currentColor; }
+.mic[data-listening="true"] { color: var(--on-wicket); background: var(--wicket); animation: listen 1.4s ease-in-out infinite; }
+@keyframes listen {
+  50% { box-shadow: 0 0 0 0.375rem color-mix(in srgb, var(--wicket) 35%, transparent); }
+}
 
 /* Navigation, within reach of a thumb */
 .dock {
@@ -757,6 +782,7 @@ main { padding: 0.75rem 1.25rem 7.5rem; }
   .headline, [data-theme="light"] .headline { font-size: 2.5rem; }
   main:not(.message) { max-width: 46rem; padding: 6.75rem 2.25rem 3rem; }
   .now-view, .feed, .scorecard, .predict, .chat { margin: 0; }
+  .offline-note { margin: 0 0 1rem; }
   .now-view, .predict { gap: 1rem; }
   .card { padding: 1.75rem; }
   .last-ball { font-size: 2.5rem; }
@@ -796,7 +822,7 @@ main { padding: 0.75rem 1.25rem 7.5rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .moment { display: none; }
-  .runs, .pulse { animation: none; }
+  .runs, .pulse, .mic[data-listening="true"] { animation: none; }
   .pulse { display: none; }
   .bucket-bar i, .pill { transition: none; }
 }

@@ -8,6 +8,9 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, "is required"),
   JWT_SECRET: z.string().min(32, "must be at least 32 characters"),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  // Push services want a contact link. Render sets RENDER_EXTERNAL_URL by itself.
+  PUBLIC_URL: z.url("must be a link")
+    .default(process.env.RENDER_EXTERNAL_URL || "mailto:admin@example.com"),
   // Optional. Without a key, the app works with its built-in rules only.
   AI_API_KEY: z.string().trim().default(""),
   AI_BASE_URL: z.url("must be a link").default("https://api.groq.com/openai/v1")
