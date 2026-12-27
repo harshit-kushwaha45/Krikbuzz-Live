@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Bucket } from "../engine/predictions.js";
 import type { Ball, Delivery, MatchState } from "../engine/scoring.js";
 import { applyDelivery, createMatch } from "../engine/scoring.js";
 import { pool } from "../db.js";
@@ -88,8 +89,9 @@ export async function loadState(match: MatchRow): Promise<{ state: MatchState; l
 }
 
 /**
- * Stores a ball and moves the match forward in one statement, so a sequence number
- * is never skipped or used twice. Returns null if another server is bowling this
+ * Stores a ball, moves the match forward and scores the predictions for a finished over,
+ * all in one statement. So a sequence number is never skipped or used twice, and an over
+ * is scored exactly once, at the same moment its last ball appears. Returns null if another server is bowling this
  * match, or has already stored this sequence number.
  */
 export async function saveBall(input: {
@@ -100,6 +102,10 @@ export async function saveBall(input: {
   loop: number;
   matchOver: boolean;
   ball: Ball;
+  /** The first over that has not started after this ball. */
+  open: { loop: number; innings: number; over: number };
+  /** The points for each bucket if this ball ended the over, otherwise null. */
+  overPoints: Record<Bucket, number> | null;
 }): Promise<BallMessage | null> {
   const { ball } = input;
   const { rows } = await pool.query<BallMessage>(
@@ -107,6 +113,9 @@ export async function saveBall(input: {
        UPDATE matches
        SET last_seq = $2,
            loop_no = $3,
+           open_loop = $21,
+           open_innings = $22,
+           open_over = $23,
            status = CASE WHEN $4 AND NOT loops THEN 'completed' ELSE 'live' END,
            runner_id = $5,
            runner_until = now() + $6 * interval '1 millisecond'
@@ -114,6 +123,12 @@ export async function saveBall(input: {
          AND last_seq = $2 - 1
          AND (runner_id IS NULL OR runner_id = $5 OR runner_until < now())
        RETURNING id
+     ), scored AS (
+       UPDATE predictions
+       SET points = ($24::jsonb ->> bucket)::smallint
+       FROM turn
+       WHERE match_id = turn.id AND loop_no = $3 AND innings = $7 AND over_no = $8
+         AND $24::jsonb IS NOT NULL
      )
      INSERT INTO balls (match_id, seq, loop_no, innings, over_no, ball_no, striker,
        non_striker, bowler, runs_bat, runs_extra, extra_type, wicket_kind, player_out,
@@ -126,6 +141,8 @@ export async function saveBall(input: {
       ball.innings, ball.over, ball.ball, ball.striker, ball.nonStriker, ball.bowler,
       ball.runsBat, ball.runsExtra, ball.extraType, ball.wicketKind, ball.playerOut,
       ball.scoreRuns, ball.scoreWickets, ball.scoreBalls,
+      input.open.loop, input.open.innings, input.open.over,
+      input.overPoints && JSON.stringify(input.overPoints),
     ],
   );
   return rows[0] ?? null;

@@ -1,7 +1,17 @@
 import { useSyncExternalStore } from "react";
 
-export const views = { live: "Live", balls: "Balls", scorecard: "Scorecard" } as const;
+export const views = {
+  live: "Live", balls: "Balls", scorecard: "Scorecard", predict: "Predict",
+} as const;
 export type View = keyof typeof views;
+
+/** Simple line icons, 24 by 24. */
+const icons: Record<View, string> = {
+  live: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M7 7a7 7 0 0 0 0 10M17 7a7 7 0 0 1 0 10",
+  balls: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9 4a12 12 0 0 1 0 16M15 4a12 12 0 0 0 0 16",
+  scorecard: "M4 5h16v14H4zM4 10h16M10 10v9",
+  predict: "M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8M17 4v3h3",
+};
 
 function currentView(): View {
   const name = window.location.hash.slice(1);
@@ -19,9 +29,12 @@ export function useView(): View {
 export function Nav({ view }: { view: View }) {
   return (
     <nav className="dock" aria-label="Match">
-      {Object.entries(views).map(([name, label]) => (
+      {(Object.keys(views) as View[]).map((name) => (
         <a key={name} href={`#${name}`} aria-current={view === name ? "page" : undefined}>
-          {label}
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <path d={icons[name]} />
+          </svg>
+          {views[name]}
         </a>
       ))}
     </nav>

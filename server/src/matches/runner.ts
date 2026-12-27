@@ -2,13 +2,15 @@ import { createHmac, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { config } from "../config.js";
+import type { Bucket } from "../engine/predictions.js";
+import { BUCKETS, finishedOver, openOver, pointsFor } from "../engine/predictions.js";
 import type { MatchState } from "../engine/scoring.js";
 import { applyDelivery, createMatch } from "../engine/scoring.js";
 import { nextDelivery } from "../engine/simulator.js";
 import type { BallMessage } from "./store.js";
 import {
-  ballsSince, deleteOldLoops, findMatch, heldByAnother, liveMatchIds, loadState, markLive, releaseMatch,
-  saveBall,
+  ballsSince, deleteOldLoops, findMatch, heldByAnother, liveMatchIds, loadState, markLive,
+  releaseMatch, saveBall,
 } from "./store.js";
 
 /** The brief asks for a ball at least every 3 seconds. The gap covers database time. */
@@ -33,6 +35,10 @@ function seedFor(matchId: string, loop: number): number {
     .digest()
     .readUInt32BE(0);
 }
+
+/** The points each bucket earns for an over with this many runs. */
+const pointsByBucket = (runs: number) =>
+  Object.fromEntries(BUCKETS.map((b) => [b, pointsFor(b, runs)])) as Record<Bucket, number>;
 
 /** Bowls one match, ball by ball, until it ends or is stopped. */
 export class MatchRunner {
@@ -111,6 +117,8 @@ export class MatchRunner {
       nextDelivery(live.state, seedFor(this.matchId, live.loop)),
     );
     const matchOver = live.state.result !== null;
+    const next = openOver(live.state);
+    const finished = finishedOver(live.state);
     const saved = await saveBall({
       matchId: this.matchId,
       runnerId: this.runnerId,
@@ -119,6 +127,12 @@ export class MatchRunner {
       loop: live.loop,
       matchOver,
       ball,
+      open: {
+        loop: next.nextMatch ? live.loop + 1 : live.loop,
+        innings: next.innings,
+        over: next.over,
+      },
+      overPoints: finished && pointsByBucket(finished.runs),
     });
     if (!saved) {
       this.live = null; // Another server is ahead of us.

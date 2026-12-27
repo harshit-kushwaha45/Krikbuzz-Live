@@ -113,7 +113,10 @@ it("refuses a ball from a second server, and a skipped sequence number", async (
   const state = createMatch({ overs: 1, teamA: "Mumbai Monsoons", teamB: "Delhi Thunder" });
   const ball = applyDelivery(state, nextDelivery(state, 1));
   const save = (runnerId: string, seq: number) =>
-    saveBall({ matchId, runnerId, leaseMs: 60_000, seq, loop: 1, matchOver: false, ball });
+    saveBall({
+      matchId, runnerId, leaseMs: 60_000, seq, loop: 1, matchOver: false, ball,
+      open: { loop: 1, innings: 1, over: 1 }, overPoints: null,
+    });
 
   expect(await save("server-a", 1)).toMatchObject({ seq: 1 });
   expect(await save("server-b", 2)).toBeNull();

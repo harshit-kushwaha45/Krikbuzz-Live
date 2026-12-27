@@ -78,9 +78,14 @@ export async function userFromToken(token: string): Promise<User | null> {
 
 // ---------- Middleware ----------
 
-export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+/** The logged-in user, or null for a visitor. For routes that work for both. */
+export async function userFromRequest(req: Request): Promise<User | null> {
   const [scheme, token] = (req.headers.authorization ?? "").split(" ");
-  const user = scheme?.toLowerCase() === "bearer" && token ? await userFromToken(token) : null;
+  return scheme?.toLowerCase() === "bearer" && token ? userFromToken(token) : null;
+}
+
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const user = await userFromRequest(req);
   if (!user) {
     res.status(401).json({ error: "Please log in." });
     return;

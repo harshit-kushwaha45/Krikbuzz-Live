@@ -2,11 +2,13 @@ import { isLegal } from "../../server/src/engine/scoring.js";
 import { describe, groupByOver } from "./ballText.js";
 import type { Snapshot } from "./liveMatch.js";
 import { Marks } from "./Marks.js";
+import type { Predictions } from "./usePredictions.js";
+import { openOverId } from "./usePredictions.js";
 
 const runsText = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
 
-/** The live view: the last ball, this over, and who is batting. Nothing else. */
-export function Now({ snapshot }: { snapshot: Snapshot }) {
+/** The live view: the last ball, this over, who is batting, and a way into the game. */
+export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions: Predictions }) {
   const innings = snapshot.innings.at(-1);
   const ball = snapshot.balls.at(-1);
   const over = groupByOver(snapshot.balls).at(-1);
@@ -47,6 +49,12 @@ export function Now({ snapshot }: { snapshot: Snapshot }) {
             ))}
           </ul>
         </section>
+      )}
+      {snapshot.open && snapshot.match?.status !== "completed" && (
+        <a className="card teaser" href="#predict">
+          <span>Over {snapshot.open.over + 1}: how many runs?</span>
+          <strong>{predictions.find(openOverId(snapshot)) ? "You're in" : "Predict"}</strong>
+        </a>
       )}
       {snapshot.previousResult && (
         <p className="quiet">Previous match: {snapshot.previousResult}</p>

@@ -67,6 +67,8 @@ export interface Innings {
   previousBowler: string | null;
   /** Runs charged to the bowler in this over, used to spot a maiden. */
   overConceded: number;
+  /** All runs in this over, extras included. Kept until the next over starts. */
+  overRuns: number;
   freeHit: boolean;
   complete: boolean;
 }
@@ -118,6 +120,7 @@ function newInnings(
     bowler: null,
     previousBowler: null,
     overConceded: 0,
+    overRuns: 0,
     freeHit: false,
     complete: false,
   };
@@ -199,11 +202,13 @@ export function applyDelivery(match: MatchState, d: Delivery): Ball {
     bowler = { name: d.bowler, balls: 0, runs: 0, wickets: 0, maidens: 0 };
     innings.bowlers.push(bowler);
   }
+  if (!innings.bowler) innings.overRuns = 0;
   innings.bowler = d.bowler;
 
   // Totals
   match.ballCount += 1;
   innings.runs += d.runsBat + d.runsExtra;
+  innings.overRuns += d.runsBat + d.runsExtra;
   if (legal) innings.legalBalls += 1;
   if (d.extraType) innings.extras[d.extraType] += d.runsExtra;
 

@@ -1,3 +1,5 @@
+import type { OpenOver } from "../../server/src/engine/predictions.js";
+import { finishedOver, openOver } from "../../server/src/engine/predictions.js";
 import type { Ball, MatchState } from "../../server/src/engine/scoring.js";
 import { applyDelivery, createMatch } from "../../server/src/engine/scoring.js";
 import type { InningsView } from "../../server/src/engine/view.js";
@@ -20,6 +22,13 @@ interface MatchInfo {
   loopStartSeq: number;
 }
 
+export interface FinishedOver {
+  loop: number;
+  innings: number;
+  over: number;
+  runs: number;
+}
+
 export interface Snapshot {
   phase: "loading" | "ready" | "not-found" | "unreachable";
   connected: boolean;
@@ -30,6 +39,11 @@ export interface Snapshot {
   result: string | null;
   /** The result of the match before this one, once the demo has started again. */
   previousResult: string | null;
+  /** Which run of the looping match this is. Predictions belong to one run. */
+  loop: number;
+  /** The first over that has not started, which fans can predict. */
+  open: OpenOver | null;
+  lastOver: FinishedOver | null;
 }
 
 /** No news for this long on a live match means the connection is dead. */
@@ -43,7 +57,7 @@ const MAX_RETRY_MS = 8000;
 export class LiveMatch {
   private snapshot: Snapshot = {
     phase: "loading", connected: false, match: null, innings: [], balls: [],
-    result: null, previousResult: null,
+    result: null, previousResult: null, loop: 0, open: null, lastOver: null,
   };
   private readonly listeners = new Set<() => void>();
   private state: MatchState | null = null;
@@ -51,6 +65,7 @@ export class LiveMatch {
   private loop = 0;
   private lastSeq = 0;
   private previousResult: string | null = null;
+  private lastOver: FinishedOver | null = null;
   private socket: WebSocket | null = null;
   private attempts = 0;
   private retryTimer: number | undefined;
@@ -166,6 +181,8 @@ export class LiveMatch {
       this.loop = ball.loop;
     }
     applyDelivery(this.state, ball);
+    const finished = finishedOver(this.state);
+    if (finished) this.lastOver = { loop: this.loop, ...finished };
     this.balls.push(ball);
     this.lastSeq = ball.seq;
     // A replay brings hundreds of balls at once, so draw at most once per frame.
@@ -184,6 +201,9 @@ export class LiveMatch {
         balls: [...this.balls],
         result: state.result,
         previousResult: this.previousResult,
+        loop: this.loop,
+        open: openOver(state),
+        lastOver: this.lastOver,
       }),
       ...change,
     };

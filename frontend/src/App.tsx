@@ -2,11 +2,13 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { describe, kindOf, scoreAfter } from "./ballText.js";
 import { Board } from "./Board.js";
 import { Feed } from "./Feed.js";
-import type { Snapshot } from "./liveMatch.ts";
+import type { Snapshot } from "./liveMatch.js";
 import { LiveMatch } from "./liveMatch.js";
 import { Nav, useView, views } from "./Nav.js";
 import { Now } from "./Now.js";
+import { Predict } from "./Predict.js";
 import { Scorecard } from "./ScoreCard.js";
+import { usePredictions } from "./usePredictions.js";
 
 const matchId = new URLSearchParams(window.location.search).get("match") ?? "demo";
 
@@ -25,6 +27,7 @@ function announcement({ balls, result }: Snapshot): string {
 
 function Match({ snapshot }: { snapshot: Snapshot }) {
   const view = useView();
+  const predictions = usePredictions(matchId, snapshot);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view]);
@@ -46,9 +49,12 @@ function Match({ snapshot }: { snapshot: Snapshot }) {
         compact={view !== "live"}
       />
       <main aria-label={views[view]}>
-        {view === "live" && <Now snapshot={snapshot} />}
+        {view === "live" && <Now snapshot={snapshot} predictions={predictions} />}
         {view === "balls" && <Feed balls={balls} teams={[match.teamA, match.teamB]} />}
         {view === "scorecard" && <Scorecard innings={innings} />}
+        {view === "predict" && (
+          <Predict matchId={matchId} snapshot={snapshot} predictions={predictions} />
+        )}
       </main>
       <Nav view={view} />
     </div>
