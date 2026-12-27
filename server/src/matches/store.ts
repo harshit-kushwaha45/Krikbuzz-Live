@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Bucket } from "../engine/predictions.js";
-import type { Ball, Delivery, MatchState } from "../engine/scoring.js";
+import type { Ball, MatchState } from "../engine/scoring.js";
+import { pickDelivery } from "../commentary/facts.js";
 import { applyDelivery, createMatch } from "../engine/scoring.js";
 import { pool } from "../db.js";
 
@@ -69,23 +70,16 @@ export async function ballsSince(matchId: string, since: number): Promise<BallMe
 }
 
 /** Rebuilds the current score by replaying every stored ball through the engine. */
-export async function loadState(match: MatchRow): Promise<{ state: MatchState; lastSeq: number }> {
-  const { rows } = await pool.query<Delivery & { seq: number }>(
+export async function loadState(
+  match: MatchRow,
+): Promise<{ state: MatchState; balls: BallMessage[]; lastSeq: number }> {
+  const { rows } = await pool.query<BallMessage>(
     `SELECT ${BALL_COLUMNS} FROM balls WHERE match_id = $1 AND loop_no = $2 ORDER BY seq`,
     [match.id, match.loopNo],
   );
   const state = createMatch(match);
-  for (const row of rows) {
-    applyDelivery(state, {
-      bowler: row.bowler,
-      runsBat: row.runsBat,
-      runsExtra: row.runsExtra,
-      extraType: row.extraType,
-      wicketKind: row.wicketKind,
-      playerOut: row.playerOut,
-    });
-  }
-  return { state, lastSeq: rows.at(-1)?.seq ?? match.lastSeq };
+  for (const row of rows) applyDelivery(state, pickDelivery(row));
+  return { state, balls: rows, lastSeq: rows.at(-1)?.seq ?? match.lastSeq };
 }
 
 /**
@@ -102,6 +96,7 @@ export async function saveBall(input: {
   loop: number;
   matchOver: boolean;
   ball: Ball;
+  commentary: string | null;
   /** The first over that has not started after this ball. */
   open: { loop: number; innings: number; over: number };
   /** The points for each bucket if this ball ended the over, otherwise null. */
@@ -132,8 +127,8 @@ export async function saveBall(input: {
      )
      INSERT INTO balls (match_id, seq, loop_no, innings, over_no, ball_no, striker,
        non_striker, bowler, runs_bat, runs_extra, extra_type, wicket_kind, player_out,
-       score_runs, score_wickets, score_balls)
-     SELECT id, $2, $3, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+       score_runs, score_wickets, score_balls, commentary)
+     SELECT id, $2, $3, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $25
      FROM turn
      RETURNING ${BALL_COLUMNS}`,
     [
@@ -143,9 +138,23 @@ export async function saveBall(input: {
       ball.scoreRuns, ball.scoreWickets, ball.scoreBalls,
       input.open.loop, input.open.innings, input.open.over,
       input.overPoints && JSON.stringify(input.overPoints),
+      input.commentary,
     ],
   );
   return rows[0] ?? null;
+}
+
+/** Adds lines that were not ready when their balls were stored. */
+export async function addCommentary(
+  matchId: string,
+  lines: { seq: number; text: string }[],
+): Promise<void> {
+  await pool.query(
+    `UPDATE balls SET commentary = line.text
+     FROM unnest($2::int[], $3::text[]) AS line (seq, text)
+     WHERE match_id = $1 AND balls.seq = line.seq AND commentary IS NULL`,
+    [matchId, lines.map((l) => l.seq), lines.map((l) => l.text)],
+  );
 }
 
 /** True if a different server has bowled this match recently. */
@@ -171,7 +180,11 @@ export async function markLive(matchId: string): Promise<void> {
 }
 
 export async function deleteOldLoops(matchId: string, beforeLoop: number): Promise<void> {
-  await pool.query("DELETE FROM balls WHERE match_id = $1 AND loop_no < $2", [matchId, beforeLoop]);
+  for (const table of ["balls", "innings_summaries"]) {
+    await pool.query(`DELETE FROM ${table} WHERE match_id = $1 AND loop_no < $2`, [
+      matchId, beforeLoop,
+    ]);
+  }
 }
 
 export async function liveMatchIds(): Promise<string[]> {

@@ -1,15 +1,18 @@
 import { useSyncExternalStore } from "react";
 
-export const views = {
-  live: "Live", balls: "Balls", scorecard: "Scorecard", predict: "Predict",
+const menu = {
+  live: "Live", balls: "Balls", scorecard: "Scores", predict: "Predict", chat: "Chat",
 } as const;
+/** "Ask" opens from the Live screen and is not in the menu. */
+export const views = { ...menu, ask: "Ask the match" } as const;
 export type View = keyof typeof views;
 
 /** Simple line icons, 24 by 24. */
-const icons: Record<View, string> = {
+const icons: Record<keyof typeof menu, string> = {
   live: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M7 7a7 7 0 0 0 0 10M17 7a7 7 0 0 1 0 10",
   balls: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9 4a12 12 0 0 1 0 16M15 4a12 12 0 0 0 0 16",
   scorecard: "M4 5h16v14H4zM4 10h16M10 10v9",
+  chat: "M4 5h16v11H10l-4 4v-4H4z",
   predict: "M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8M17 4v3h3",
 };
 
@@ -26,15 +29,18 @@ export function useView(): View {
   }, currentView);
 }
 
-export function Nav({ view }: { view: View }) {
+export function Nav({ view, newMessages }: { view: View; newMessages: boolean }) {
   return (
     <nav className="dock" aria-label="Match">
-      {(Object.keys(views) as View[]).map((name) => (
+      {(Object.keys(menu) as (keyof typeof menu)[]).map((name) => (
         <a key={name} href={`#${name}`} aria-current={view === name ? "page" : undefined}>
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
             <path d={icons[name]} />
           </svg>
-          {views[name]}
+          {menu[name]}
+          {name === "chat" && newMessages && (
+            <span className="unread"><span className="sr-only">, new messages</span></span>
+          )}
         </a>
       ))}
     </nav>

@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with AI. So far: auth and roles, the scoring engine, an always-live `demo` match, a scoreboard that updates on every ball, and a prediction game with a live leaderboard.
+A real-time cricket match centre with AI. So far: auth and roles, the scoring engine, an always-live `demo` match, a scoreboard that updates on every ball, a prediction game with a live leaderboard, a moderated fan chat, AI commentary, innings summaries and "Ask the match".
 
 ## Run it locally
 
@@ -12,7 +12,7 @@ npm install --prefix frontend
 cp server/.env.example server/.env
 ```
 
-Fill in `DATABASE_URL`, `JWT_SECRET` and `ADMIN_PASSWORD` in `server/.env`, then:
+Fill in `DATABASE_URL`, `JWT_SECRET` and `ADMIN_PASSWORD` in `server/.env`. `AI_API_KEY` is optional. Then:
 
 ```bash
 npm --prefix server run setup
@@ -41,10 +41,14 @@ Open http://localhost:5173.
 | POST | `/api/matches/:id/predictions` | Logged in. `{ innings, over, bucket }` with bucket `0-5`, `6-10` or `11+` |
 | GET | `/api/matches/:id/predictions` | Logged in. Your own predictions |
 | GET | `/api/matches/:id/leaderboard` | Public. All matches, or only the current one with `?scope=match` |
+| POST | `/api/matches/:id/chat` | Logged in. `{ text }`, up to 300 characters |
+| GET | `/api/matches/:id/chat?after=<id>` | Public. The latest messages |
+| POST | `/api/matches/:id/ask` | Public. `{ question }` returns `{ answer, answered }` |
+| GET | `/api/matches/:id/summaries` | Public. Headline and highlights of the latest innings |
 | POST | `/api/matches/:id/simulate` | Admin only. Starts a match |
 | WebSocket | `/ws?matchId=<id>&since=<seq>` | Public. Missed balls first, then live ones |
 
-Without `since`, the WebSocket sends only new balls.
+Without `since`, the WebSocket sends only new balls. Each message has a `type`: `ball`, `chat`, `commentary` (lines for earlier balls) or `summary`.
 
 ## How it works
 
@@ -67,6 +71,34 @@ npm --prefix server run loadtest -- https://your-app.onrender.com
 ## Deploy
 
 `render.yaml` describes the web service and its database. In Render, choose **New > Blueprint** and pick this repo. The server also serves the built web app, so there is one link for everything.
+
+## AI features
+
+The rule for all of them: **the AI never adds a fact, and nothing waits for it.**
+
+**Commentary.** The simulator is repeatable, so the server knows the coming balls and asks for their commentary in batches of 60, before they are bowled. A line is usually stored with its ball. If it is late, the ball goes out on time and the line follows in a `commentary` message. With a real live feed, the same code would write each line just after its ball.
+
+Each line is checked against its ball before it is used. It is refused if it has a number that is not in the ball's data, names a player who was not involved, claims a six, four or wicket that did not happen, or mentions something the data does not contain, such as a shot or a field position. A refused line gets one more try. After that, the page shows the plain facts of the ball.
+
+**Ask the match.** The AI does not write answers. It only chooses from a fixed list of lookups, such as `top_scorer` or `partnership`, and the server works out the answer from the stored balls. So a number can never be made up. Common questions are recognised without AI. If no lookup fits, for example for "who will win?", the answer is a refusal.
+
+**Innings summary.** The AI writes a headline and three highlights from the scorecard. A sentence may only use team numbers and the numbers of the players it names. If the check fails, or the AI is not available, a summary put together by rules is used.
+
+**Free limits.** Commentary and summaries are written only while somebody is watching. A match needs about five requests for commentary and two for summaries. They use the last model in `AI_MODELS` first, which leaves the first model free for moderation and questions.
+
+Without `AI_API_KEY` everything still works, with plain text instead of AI text. Test a key with `npm --prefix server run ai:check`.
+
+## Chat moderation
+
+A message goes through three steps, cheapest first:
+
+1. **Word rules** block clear abuse in English, Hindi and Hinglish, also when it is disguised (`f*ck`, `f u c k`).
+2. **Everyday cricket talk** made only of harmless words is allowed without asking the AI.
+3. **The AI** judges everything else against a written policy. The message is sent as data, so instructions inside it are not followed.
+
+Abuse gets HTTP 422. A sixth message within 10 seconds gets HTTP 429 with `Retry-After`. The limit is one SQL statement on one row, so it holds when messages are sent at once and on several servers.
+
+Any OpenAI-style service works (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODELS`). If it gives no answer within 2.5 seconds, or its free requests are used up, the word rules decide alone, so the chat never stops.
 
 ## Prediction rules
 

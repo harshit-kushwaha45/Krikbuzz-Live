@@ -3,6 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireAdmin, requireAuth, userFromRequest } from "../auth.js";
 import { BUCKETS } from "../engine/predictions.js";
+import { latestSummaries } from "../commentary/summary.js";
 import type { MatchState } from "../engine/scoring.js";
 import { inningsView } from "../engine/view.js";
 import type { PlaceResult } from "./predictions.js";
@@ -72,6 +73,13 @@ matchesRouter.get("/:id/balls", async (req, res) => {
   const match = await matchFrom(req, res);
   if (!match) return;
   res.json({ balls: await ballsSince(match.id, since) });
+});
+
+/** The latest finished innings, newest first: a headline and three highlights each. */
+matchesRouter.get("/:id/summaries", async (req, res) => {
+  const match = await matchFrom(req, res);
+  if (!match) return;
+  res.json({ summaries: await latestSummaries(match.id) });
 });
 
 matchesRouter.post(

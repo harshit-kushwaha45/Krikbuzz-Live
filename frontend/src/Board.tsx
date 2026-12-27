@@ -79,7 +79,7 @@ export function Board({ snapshot, connection, compact }: {
           <span aria-hidden="true" className="wickets">/{innings.wickets}</span>
         </p>
         <p className="overs">
-          {innings.overs} overs
+          <span>{innings.overs}<span className="overs-word"> overs</span></span>
           <span className="rate">{innings.runRate.toFixed(2)} an over</span>
         </p>
         {text && <p className="headline">{text}</p>}

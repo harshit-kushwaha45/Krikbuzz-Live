@@ -4,12 +4,30 @@ import type { Ball, MatchState } from "../../server/src/engine/scoring.js";
 import { applyDelivery, createMatch } from "../../server/src/engine/scoring.js";
 import type { InningsView } from "../../server/src/engine/view.js";
 import { inningsView } from "../../server/src/engine/view.js";
+import type { ChatMessage } from "./useChat.js";
 
 export interface LiveBall extends Ball {
   type: "ball";
   seq: number;
   loop: number;
   commentary: string | null;
+  /** When the ball was stored, in UTC. */
+  at: string;
+}
+
+export interface Summary {
+  type: "summary";
+  loop: number;
+  innings: number;
+  headline: string;
+  highlights: string[];
+  byAi: boolean;
+}
+
+/** Commentary that was not ready when its balls were sent. */
+interface LateCommentary {
+  type: "commentary";
+  lines: { seq: number; text: string }[];
 }
 
 interface MatchInfo {
@@ -44,6 +62,8 @@ export interface Snapshot {
   /** The first over that has not started, which fans can predict. */
   open: OpenOver | null;
   lastOver: FinishedOver | null;
+  /** Finished innings, newest first. */
+  summaries: Summary[];
 }
 
 /** No news for this long on a live match means the connection is dead. */
@@ -58,8 +78,10 @@ export class LiveMatch {
   private snapshot: Snapshot = {
     phase: "loading", connected: false, match: null, innings: [], balls: [],
     result: null, previousResult: null, loop: 0, open: null, lastOver: null,
+    summaries: [],
   };
   private readonly listeners = new Set<() => void>();
+  private readonly chatListeners = new Set<(message: ChatMessage) => void>();
   private state: MatchState | null = null;
   private balls: LiveBall[] = [];
   private loop = 0;
@@ -88,6 +110,14 @@ export class LiveMatch {
       if (this.listeners.size === 0) this.stop();
     };
   };
+
+  /** Calls the listener for each new chat message. Returns a function that stops it. */
+  onChat(listener: (message: ChatMessage) => void): () => void {
+    this.chatListeners.add(listener);
+    return () => {
+      this.chatListeners.delete(listener);
+    };
+  }
 
   readonly retryNow = () => {
     if (this.stopped || this.socket) return;
@@ -125,12 +155,19 @@ export class LiveMatch {
       if (socket !== this.socket) return;
       this.attempts = 0;
       this.publish({ connected: true });
+      void this.loadSummaries();
     };
     socket.onmessage = (event) => {
       if (socket !== this.socket) return;
       this.watchForSilence();
-      const message = JSON.parse(event.data as string) as LiveBall;
+      const message = JSON.parse(event.data as string) as
+        LiveBall | ChatMessage | LateCommentary | Summary;
       if (message.type === "ball") this.onBall(message);
+      else if (message.type === "commentary") this.onCommentary(message);
+      else if (message.type === "summary") this.addSummaries([message]);
+      else if (message.type === "chat") {
+        for (const listener of this.chatListeners) listener(message);
+      }
     };
     socket.onclose = () => {
       if (socket === this.socket) this.retryLater();
@@ -185,11 +222,41 @@ export class LiveMatch {
     if (finished) this.lastOver = { loop: this.loop, ...finished };
     this.balls.push(ball);
     this.lastSeq = ball.seq;
-    // A replay brings hundreds of balls at once, so draw at most once per frame.
+    this.publishSoon();
+  }
+
+  /** A replay brings hundreds of balls at once, so draw at most once per frame. */
+  private publishSoon(): void {
     this.frame ??= requestAnimationFrame(() => {
       this.frame = undefined;
       this.publish({});
     });
+  }
+
+  private onCommentary({ lines }: LateCommentary): void {
+    const texts = new Map(lines.map((line) => [line.seq, line.text]));
+    this.balls = this.balls.map((ball) => {
+      const commentary = texts.get(ball.seq);
+      return commentary ? { ...ball, commentary } : ball;
+    });
+    this.publishSoon();
+  }
+
+  /** Asked again on each connection, because summaries are not part of the replay. */
+  private async loadSummaries(): Promise<void> {
+    try {
+      const res = await fetch(`/api/matches/${encodeURIComponent(this.matchId)}/summaries`);
+      if (res.ok) this.addSummaries(((await res.json()) as { summaries: Summary[] }).summaries);
+    } catch {
+      // The match works without them.
+    }
+  }
+
+  private addSummaries(added: Summary[]): void {
+    const order = (s: Summary) => s.loop * 2 + s.innings;
+    const all = new Map([...this.snapshot.summaries, ...added].map((s) => [order(s), s]));
+    const summaries = [...all.values()].sort((a, b) => order(b) - order(a)).slice(0, 4);
+    this.publish({ summaries });
   }
 
   private publish(change: Partial<Snapshot>): void {

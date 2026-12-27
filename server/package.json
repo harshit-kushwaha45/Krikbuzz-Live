@@ -13,7 +13,8 @@
     "setup": "tsx src/setup.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "loadtest": "tsx scripts/load-test.ts"
+    "loadtest": "tsx scripts/load-test.ts",
+    "ai:check": "tsx scripts/ai-check.ts"
   },
   "dependencies": {
     "express": "^5.3.0",

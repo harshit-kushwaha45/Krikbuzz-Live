@@ -115,6 +115,7 @@ it("refuses a ball from a second server, and a skipped sequence number", async (
   const save = (runnerId: string, seq: number) =>
     saveBall({
       matchId, runnerId, leaseMs: 60_000, seq, loop: 1, matchOver: false, ball,
+      commentary: null,
       open: { loop: 1, innings: 1, over: 1 }, overPoints: null,
     });
 

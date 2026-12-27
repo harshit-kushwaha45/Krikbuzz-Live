@@ -2,6 +2,7 @@ import { isLegal } from "../../server/src/engine/scoring.js";
 import { describe, groupByOver } from "./ballText.js";
 import type { Snapshot } from "./liveMatch.js";
 import { Marks } from "./Marks.js";
+import { SummaryCard } from "./SummaryCard.js";
 import type { Predictions } from "./usePredictions.js";
 import { openOverId } from "./usePredictions.js";
 
@@ -18,6 +19,7 @@ export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions
   const batters = [innings.striker, innings.nonStriker].flatMap(
     (name) => innings.batters.find((b) => b.name === name) ?? [],
   );
+  const summary = snapshot.summaries[0];
   // Keep the same order, so names don't swap places when the strike changes.
   batters.sort((a, b) => innings.batters.indexOf(a) - innings.batters.indexOf(b));
 
@@ -56,7 +58,17 @@ export function Now({ snapshot, predictions }: { snapshot: Snapshot; predictions
           <strong>{predictions.find(openOverId(snapshot)) ? "You're in" : "Predict"}</strong>
         </a>
       )}
-      {snapshot.previousResult && (
+      <a className="card teaser" href="#ask">
+        <span>Have a question about the match?</span>
+        <strong className="secondary">Ask</strong>
+      </a>
+      {summary && (
+        <SummaryCard
+          summary={summary}
+          title={summary.loop === snapshot.loop ? "Innings summary" : "The last match"}
+        />
+      )}
+      {!summary && snapshot.previousResult && (
         <p className="quiet">Previous match: {snapshot.previousResult}</p>
       )}
     </div>

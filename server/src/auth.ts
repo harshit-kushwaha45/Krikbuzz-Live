@@ -5,6 +5,7 @@ import { Router } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
+import { isAbusive } from "./chat/wordRules.js";
 import { config } from "./config.js";
 import { pool } from "./db.js";
 
@@ -110,7 +111,9 @@ const email = z.string().trim().toLowerCase().max(254).pipe(z.email("Enter a val
 const signupBody = z.object({
   email,
   password: z.string().min(8, "Password needs at least 8 characters.").max(128),
-  name: z.string().trim().min(1, "Enter your name.").max(60),
+  // Names appear in the chat and on the leaderboard.
+  name: z.string().trim().min(1, "Enter your name.").max(60)
+    .refine((name) => !isAbusive(name), "Choose a different name."),
 });
 
 const loginBody = z.object({

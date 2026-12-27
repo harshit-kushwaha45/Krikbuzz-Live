@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { describe, kindOf, scoreAfter } from "./ballText.js";
+import { Ask } from "./Ask.js";
 import { Board } from "./Board.js";
+import { ChatRoom } from "./ChatRoom.js";
 import { Feed } from "./Feed.js";
 import type { Snapshot } from "./liveMatch.js";
 import { LiveMatch } from "./liveMatch.js";
@@ -8,6 +10,7 @@ import { Nav, useView, views } from "./Nav.js";
 import { Now } from "./Now.js";
 import { Predict } from "./Predict.js";
 import { Scorecard } from "./ScoreCard.js";
+import { useChat } from "./useChat.js";
 import { usePredictions } from "./usePredictions.js";
 
 const matchId = new URLSearchParams(window.location.search).get("match") ?? "demo";
@@ -25,11 +28,18 @@ function announcement({ balls, result }: Snapshot): string {
   return `${describe(ball)}. ${scoreAfter(ball)}.`;
 }
 
-function Match({ snapshot }: { snapshot: Snapshot }) {
+function Match({ live, snapshot }: { live: LiveMatch; snapshot: Snapshot }) {
   const view = useView();
   const predictions = usePredictions(matchId, snapshot);
+  const chat = useChat(live, matchId, snapshot.connected);
+  const lastMessage = chat.messages.at(-1)?.id ?? 0;
+  const [lastRead, setLastRead] = useState(0);
+  // Messages from before this visit don't count as new.
   useEffect(() => {
-    window.scrollTo(0, 0);
+    if (view === "chat" || lastRead === 0) setLastRead(lastMessage);
+  }, [view, lastMessage, lastRead]);
+  useEffect(() => {
+    if (view !== "chat") window.scrollTo(0, 0); // The chat opens at its newest message.
   }, [view]);
   const { match, balls, innings } = snapshot;
   if (!match) return null;
@@ -51,12 +61,19 @@ function Match({ snapshot }: { snapshot: Snapshot }) {
       <main aria-label={views[view]}>
         {view === "live" && <Now snapshot={snapshot} predictions={predictions} />}
         {view === "balls" && <Feed balls={balls} teams={[match.teamA, match.teamB]} />}
-        {view === "scorecard" && <Scorecard innings={innings} />}
+        {view === "scorecard" && (
+          <Scorecard
+            innings={innings}
+            summaries={snapshot.summaries.filter((s) => s.loop === snapshot.loop)}
+          />
+        )}
         {view === "predict" && (
           <Predict matchId={matchId} snapshot={snapshot} predictions={predictions} />
         )}
+        {view === "ask" && <Ask matchId={matchId} />}
+        {view === "chat" && <ChatRoom chat={chat} balls={balls} />}
       </main>
-      <Nav view={view} />
+      <Nav view={view} newMessages={view !== "chat" && lastMessage > lastRead} />
     </div>
   );
 }
@@ -86,7 +103,7 @@ export function App() {
           <p>The link may be wrong. <a href="/">Watch the live match</a></p>
         </main>
       )}
-      {snapshot.phase === "ready" && <Match snapshot={snapshot} />}
+      {snapshot.phase === "ready" && <Match live={live} snapshot={snapshot} />}
       <p className="sr-only" aria-live="polite">{announcement(snapshot)}</p>
     </>
   );

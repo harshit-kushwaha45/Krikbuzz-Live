@@ -1,11 +1,15 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Summary } from "../commentary/summary.js";
+import { summarise } from "../commentary/summary.js";
+import type { LateLine } from "../commentary/writer.js";
+import { CommentaryWriter } from "../commentary/writer.js";
 import { config } from "../config.js";
 import type { Bucket } from "../engine/predictions.js";
 import { BUCKETS, finishedOver, openOver, pointsFor } from "../engine/predictions.js";
 import type { MatchState } from "../engine/scoring.js";
-import { applyDelivery, createMatch } from "../engine/scoring.js";
+import { applyDelivery, createMatch, currentInnings } from "../engine/scoring.js";
 import { nextDelivery } from "../engine/simulator.js";
 import type { BallMessage } from "./store.js";
 import {
@@ -26,7 +30,12 @@ const LOOPS_TO_KEEP = 5;
  * Emits "ball" once for each stored ball, including balls bowled by another server.
  * The WebSocket hub listens to this.
  */
-export const matchEvents = new EventEmitter<{ ball: [BallMessage] }>();
+export const matchEvents = new EventEmitter<{
+  ball: [BallMessage];
+  /** Lines for balls that were sent without one. */
+  commentary: [matchId: string, lines: LateLine[]];
+  summary: [Summary];
+}>();
 
 // Seeds use a secret, so nobody can work out future balls from the public code.
 function seedFor(matchId: string, loop: number): number {
@@ -47,6 +56,7 @@ export class MatchRunner {
   private live: { state: MatchState; lastSeq: number; loop: number; loops: boolean } | null = null;
   private done: Promise<void> | null = null;
   private announcedSeq: number | null = null;
+  private readonly writer: CommentaryWriter;
 
   constructor(
     readonly matchId: string,
@@ -54,7 +64,11 @@ export class MatchRunner {
     private readonly onBall = (ball: BallMessage): void => {
       matchEvents.emit("ball", ball);
     },
-  ) {}
+  ) {
+    this.writer = new CommentaryWriter(matchId, (lines) =>
+      matchEvents.emit("commentary", matchId, lines),
+    );
+  }
 
   /** The last ball passed on to fans, or 0 if there has been none. */
   get lastAnnounced(): number {
@@ -100,7 +114,12 @@ export class MatchRunner {
       }
       const match = await findMatch(this.matchId);
       if (!match) return "finished";
-      this.live = { ...(await loadState(match)), loop: match.loopNo, loops: match.loops };
+      const { state, balls, lastSeq } = await loadState(match);
+      this.live = { state, lastSeq, loop: match.loopNo, loops: match.loops };
+      this.writer.plan(
+        match, lastSeq - balls.length, balls, seedFor(this.matchId, match.loopNo),
+      );
+      this.summariseLater(); // In case the server stopped just after an innings.
       await this.announceMissed();
     }
     const live = this.live;
@@ -109,8 +128,10 @@ export class MatchRunner {
       const { overs, teamA, teamB } = live.state;
       live.state = createMatch({ overs, teamA, teamB });
       live.loop += 1;
+      this.writer.plan(live.state, live.lastSeq, [], seedFor(this.matchId, live.loop));
     }
-    const startsLoop = live.state.ballCount === 0;
+    const index = live.state.ballCount;
+    const startsLoop = index === 0;
 
     const ball = applyDelivery(
       live.state,
@@ -127,6 +148,7 @@ export class MatchRunner {
       loop: live.loop,
       matchOver,
       ball,
+      commentary: this.writer.lineFor(index),
       open: {
         loop: next.nextMatch ? live.loop + 1 : live.loop,
         innings: next.innings,
@@ -140,6 +162,8 @@ export class MatchRunner {
     }
     live.lastSeq = saved.seq;
     this.announce(saved);
+    this.writer.ballStored(index, saved.commentary !== null);
+    if (currentInnings(live.state).complete) this.summariseLater();
 
     if (startsLoop) {
       deleteOldLoops(this.matchId, live.loop - LOOPS_TO_KEEP + 1).catch((err) =>
@@ -147,6 +171,18 @@ export class MatchRunner {
       );
     }
     return matchOver && !live.loops ? "finished" : "bowled";
+  }
+
+  /** Summarises finished innings in the background. The next ball does not wait for it. */
+  private summariseLater(): void {
+    const { live } = this;
+    if (!live) return;
+    for (const { number, complete } of live.state.innings) {
+      if (!complete) continue;
+      summarise(this.matchId, live.loop, live.state, number)
+        .then((summary) => summary && matchEvents.emit("summary", summary))
+        .catch((err) => console.error(`Match ${this.matchId}: summary failed.`, err));
+    }
   }
 
   private announce(ball: BallMessage): void {

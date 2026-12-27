@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { InningsView } from "../../server/src/engine/view.js";
+import type { Summary } from "./liveMatch.js";
+import { SummaryCard } from "./SummaryCard.js";
 
 type Batter = InningsView["batters"][number];
 
@@ -14,11 +16,15 @@ function howOut(b: Batter, innings: InningsView): string {
 }
 
 /** One innings at a time. Starts on the innings being played. */
-export function Scorecard({ innings: all }: { innings: InningsView[] }) {
+export function Scorecard({ innings: all, summaries }: {
+  innings: InningsView[];
+  summaries: Summary[];
+}) {
   const [chosen, setChosen] = useState<number | null>(null);
   const innings = all.find((i) => i.number === chosen) ?? all.at(-1);
   if (!innings) return null;
   const { extras } = innings;
+  const summary = summaries.find((s) => s.innings === innings.number);
   const totalExtras = extras.wide + extras.no_ball + extras.bye + extras.leg_bye;
 
   return (
@@ -38,6 +44,8 @@ export function Scorecard({ innings: all }: { innings: InningsView[] }) {
           ))}
         </div>
       )}
+
+      {summary && <SummaryCard summary={summary} title="Innings summary" />}
 
       <table>
         <caption className="sr-only">{innings.battingTeam} batting</caption>

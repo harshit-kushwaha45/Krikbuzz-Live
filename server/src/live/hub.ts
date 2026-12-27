@@ -1,9 +1,14 @@
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
+import type { ChatMessage } from "../chat/store.js";
+import { chatEvents } from "../chat/store.js";
+import type { Summary } from "../commentary/summary.js";
+import type { LateLine } from "../commentary/writer.js";
 import { matchEvents } from "../matches/runner.js";
 import type { BallMessage } from "../matches/store.js";
 import { ballsSince, findMatch, sinceSchema } from "../matches/store.js";
+import { fanJoined, fanLeft } from "./audience.js";
 
 const PING_MS = 30_000;
 /** A client this far behind is dropped. It reconnects and asks for what it missed. */
@@ -23,7 +28,10 @@ interface Room {
   clients: Set<Client>;
 }
 
-/** Sends every ball to every fan of a match, in order and without gaps. */
+/**
+ * Sends every ball to every fan of a match, in order and without gaps. Also sends chat
+ * messages, late commentary and innings summaries, which need no order.
+ */
 export class LiveHub {
   private readonly sockets = new WebSocketServer({
     noServer: true,
@@ -36,12 +44,18 @@ export class LiveHub {
   constructor(private readonly server: Server) {
     server.on("upgrade", this.onUpgrade);
     matchEvents.on("ball", this.onBall);
+    matchEvents.on("commentary", this.onCommentary);
+    matchEvents.on("summary", this.onSummary);
+    chatEvents.on("message", this.onChat);
   }
 
   async close(): Promise<void> {
     clearInterval(this.pingTimer);
     this.server.off("upgrade", this.onUpgrade);
     matchEvents.off("ball", this.onBall);
+    matchEvents.off("commentary", this.onCommentary);
+    matchEvents.off("summary", this.onSummary);
+    chatEvents.off("message", this.onChat);
     const open = [...this.sockets.clients];
     const closed = open.map((socket) => new Promise((resolve) => socket.once("close", resolve)));
     for (const socket of open) socket.close(1012, "Server restarting");
@@ -85,11 +99,13 @@ export class LiveHub {
       this.rooms.set(matchId, room);
       room.latestSeq = Math.max(room.latestSeq, match.lastSeq);
       room.clients.add(client);
+      fanJoined(matchId);
 
       ws.on("pong", () => (client.alive = true));
       ws.on("error", () => ws.terminate());
       ws.on("close", () => {
         room.clients.delete(client);
+        fanLeft(matchId);
         if (room.clients.size === 0 && this.rooms.get(matchId) === room) this.rooms.delete(matchId);
       });
       void this.catchUp(matchId, room, client);
@@ -107,6 +123,28 @@ export class LiveHub {
       else void this.catchUp(ball.matchId, room, client); // This client has missed a ball
     }
   };
+
+  private readonly onChat = (message: ChatMessage): void => {
+    this.sendToAll(message.matchId, message);
+  };
+
+  private readonly onCommentary = (matchId: string, lines: LateLine[]): void => {
+    this.sendToAll(matchId, { type: "commentary", lines });
+  };
+
+  private readonly onSummary = (summary: Summary): void => {
+    this.sendToAll(summary.matchId, summary);
+  };
+
+  /** These have no replay here. A page that reconnects asks the API for what it missed. */
+  private sendToAll(matchId: string, message: object): void {
+    const text = JSON.stringify(message);
+    for (const { socket } of this.rooms.get(matchId)?.clients ?? []) {
+      if (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < MAX_BUFFERED_BYTES) {
+        socket.send(text);
+      }
+    }
+  }
 
   /**
    * Sends stored balls until the client has everything. Live balls are held back while
